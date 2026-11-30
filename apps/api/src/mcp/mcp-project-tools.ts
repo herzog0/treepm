@@ -124,7 +124,7 @@ export class ProjectAdminTools {
   async deleteProject(input: z.infer<typeof deleteProjectInput>): Promise<z.infer<typeof deleteProjectOutput>> {
     const writer = this.requireWriter();
     try {
-      const done = await writer.writeAs((tx, principal) => this.projects.remove(tx, principal, this.context.project.id, input.confirmKey.trim()));
+      const done = await writer.writeAs((tx, principal) => this.projects.remove(tx, principal, this.context.project.id, input.confirmKey));
       return { deleted: true, key: done.key, ticketCount: done.ticketCount };
     } catch (error) {
       return projectRefusal(error, this.context.project.key);

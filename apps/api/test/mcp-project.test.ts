@@ -69,6 +69,7 @@ describe("update_project", () => {
     expect(await projectRow()).toMatchObject({ name: "Renomeado", visibility: "organization" });
     const events = await h.rows("select payload from activity_events where kind = 'project.updated'");
     expect(events).toHaveLength(1);
+    expect(events[0]?.["payload"]).toMatchObject({ name: "Renomeado", visibility: "organization", via: "mcp" });
   });
   it("recusa sem campo, nome vazio e campo desconhecido, sem mudar nada", async () => {
     const t = await setup();
@@ -118,6 +119,8 @@ describe("delete_project", () => {
     expect(refused(wrong)).toBe(true);
     expect(wrong.text).toMatch(/confirmKey must be exactly the project key, PRIV/);
     expect(refused(await h.tool(t, "PRIV", "delete_project", {}))).toBe(true);
+    // Igual à chave, como na rota: sem tirar espaços.
+    expect(refused(await h.tool(t, "PRIV", "delete_project", { confirmKey: " PRIV " }))).toBe(true);
     expect(await h.rows("select 1 from projects where id = $1", [priv()])).toHaveLength(1);
   });
   it("chamada direta sem o alcance, ou com a chave de escrita da organização desligada, não apaga", async () => {

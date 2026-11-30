@@ -314,6 +314,41 @@ describe("apagar projeto pelo papel da aplicação", () => {
     expect(rows.rows[0]?.proconfig).toEqual(["search_path=public, pg_temp"]);
   });
 
+  it("thread de criação no \"Meu chat\" que não chegou a criar ticket fica, descartada: o rascunho e o diálogo dele saem", async () => {
+    const doomed = await seedFullProject(ORG, ids, "DRAFT", extras);
+    const p = ids.person;
+    const client = await owner.connect();
+    let thread = "";
+    let opening = "";
+    let draft = "";
+    try {
+      await client.query("begin");
+      draft = (await client.query<{ id: string }>("insert into ticket_conversations (org_id, project_id, author_person_id, status, draft_title, draft_description) values ($1, $2, $3, 'open', 'Rascunho secreto', 'Descrição secreta') returning id", [ORG, doomed.project, p])).rows[0]?.id ?? "";
+      await client.query("insert into ticket_conversation_messages (org_id, conversation_id, position, author, body) values ($1, $2, 1, 'person', 'Diálogo secreto')", [ORG, draft]);
+      opening = (await client.query<{ id: string }>("insert into conversation_messages (org_id, conversation_id, author_person_id, body) values ($1, $2, $3, 'Quero um ticket') returning id", [ORG, extras.general, p])).rows[0]?.id ?? "";
+      thread = randomUUID();
+      await client.query(
+        "insert into conversations (org_id, id, kind, purpose, title, owner_person_id, parent_id, root_id, depth, opening_message_id, ticket_conversation_id) values ($1, $2, 'thread', 'creation', 'Novo ticket', $3, $4, $4, 1, $5, $6)",
+        [ORG, thread, p, extras.general, opening, draft],
+      );
+      await client.query("insert into conversation_participants (org_id, conversation_id, person_id) values ($1, $2, $3)", [ORG, thread, p]);
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${doomed.project}::uuid`);
+
+    expect((await owner.query("select purpose, title, ticket_conversation_id from conversations where id = $1", [thread])).rows).toEqual([{ purpose: "creation", title: "Novo ticket", ticket_conversation_id: null }]);
+    expect((await owner.query("select body from conversation_messages where id = $1", [opening])).rows).toEqual([{ body: "Quero um ticket" }]);
+    expect((await owner.query("select count(*)::int n from conversation_participants where conversation_id = $1", [thread])).rows[0]).toEqual({ n: 1 });
+    expect((await owner.query("select count(*)::int n from ticket_conversations where id = $1", [draft])).rows[0]).toEqual({ n: 0 });
+    expect((await owner.query("select count(*)::int n from ticket_conversation_messages where conversation_id = $1", [draft])).rows[0]).toEqual({ n: 0 });
+  });
+
   it("a chave fica livre para um projeto novo", async () => {
     const doomed = await seedFullProject(ORG, ids, "AGAIN", extras);
     await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${doomed.project}::uuid`);
