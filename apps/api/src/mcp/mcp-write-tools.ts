@@ -23,7 +23,7 @@ import type { ProjectTools, RunInTenant, ToolContext } from "./mcp-tools.js";
  * organização ligada. NÃO reescrevem regra: chamam os serviços de ticket, comentário e marcador, com o `Principal` da pessoa do
  * token marcado com a origem (`via: mcp`) e o id do REGISTRO do token. Tudo em inglês, como as de leitura.
  */
-export const WRITE_TOOL_NAMES = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment", "set_ticket_assignees", "start_linear_sync", "continue_linear_sync"] as const;
+export const WRITE_TOOL_NAMES = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment", "set_ticket_assignees", "start_linear_sync", "continue_linear_sync", "update_project", "archive_project", "unarchive_project", "delete_project"] as const;
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number];
 
 const keyField = z.string().trim().max(32, "Ticket key is too long.").regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]{1,9}$/, "Ticket key must look like PROJ-123.");
@@ -208,7 +208,12 @@ export type WriteServices = {
   authorization: AuthorizationService;
   labels: LabelsService;
 };
-export type WriteContext = ToolContext & { tokenId: string; fresh: boolean };
+export type WriteContext = ToolContext & {
+  tokenId: string;
+  fresh: boolean;
+  /** O alcance "administrar o projeto" (ADR 0072): só com ele as ferramentas que mudam o projeto existem. */
+  projectAdmin?: boolean;
+};
 
 const CONFLICTS: Record<string, string> = {
   project_archived: "This project is archived and read-only.",
@@ -279,7 +284,7 @@ export class WriteTools {
   }
 
   /** A parte comum de toda escrita (ver `write`), sem ticket de partida: a criação a usa. */
-  private async writeAs<T>(fn: (tx: TenantClient, principal: Principal) => Promise<T>): Promise<T> {
+  async writeAs<T>(fn: (tx: TenantClient, principal: Principal) => Promise<T>): Promise<T> {
     if (!this.context.fresh) throw new ToolInputError("This change could not be verified. Try again.");
     return this.run(this.context.principal, async (tx) => {
       const base = this.context.principal;

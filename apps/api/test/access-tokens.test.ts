@@ -62,7 +62,7 @@ describe("POST /api/access-tokens", () => {
     expect(res.status).toBe(201);
     const { token, ...data } = res.body as { token: string } & Row;
     expect(Object.keys(data).sort()).toEqual(
-      ["createdAt", "expiresAt", "id", "lastUsedAt", "name", "people", "project", "revokedAt", "scope", "tokenPrefix"].sort(),
+      ["createdAt", "expiresAt", "id", "lastUsedAt", "name", "people", "project", "projectAdmin", "revokedAt", "scope", "tokenPrefix"].sort(),
     );
     expect(data).toMatchObject({ name: "Notebook", project: { id: h.world().projects.priv, key: "PRIV" }, lastUsedAt: null, revokedAt: null });
     const parsed = parseToken(token);
@@ -150,7 +150,7 @@ describe("POST /api/access-tokens", () => {
     const events = await dbRows("select kind, subject_type, subject_id, payload from activity_events where kind like 'access_token.%'");
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ kind: "access_token.created", subject_type: "project", subject_id: h.world().projects.priv });
-    expect(events[0]?.["payload"]).toEqual({ tokenId: res.body.id, name: "Notebook", projectKey: "PRIV", tokenPrefix: res.body.tokenPrefix, scope: "read", people: false });
+    expect(events[0]?.["payload"]).toEqual({ tokenId: res.body.id, name: "Notebook", projectKey: "PRIV", tokenPrefix: res.body.tokenPrefix, scope: "read", people: false, projectAdmin: false });
     expect(JSON.stringify(events)).not.toContain(res.body.token);
     expect(JSON.stringify(events)).not.toContain(hashToken(res.body.token));
   });
@@ -167,6 +167,7 @@ describe("listagens", () => {
     expect(res.body[0]).toEqual({
       scope: "read",
       people: false,
+      projectAdmin: false,
       id: mine.body.id,
       name: "meu",
       project: { id: h.world().projects.priv, key: "PRIV" },
