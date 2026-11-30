@@ -58,3 +58,25 @@ Apagar um projeto é a ação mais destrutiva do produto. Um agente com token de
 
 - Passa a existir uma ação irreversível no produto. As proteções são: alcance próprio no token, permissão da pessoa, projeto arquivado antes, e a chave digitada.
 - Há migration (`0052`): o alcance no token, a permissão de apagar no banco e o registro do que foi apagado. Aplicada antes do código.
+
+## Como ficou
+
+Implementado na branch `feat/mcp-projeto` (2026-11-30).
+
+- **Banco (migration `0052_project_admin_and_delete`).**
+  - `access_tokens.project_admin`, falso por padrão, com o check `access_tokens_project_admin_check` (só junto com `scope = 'write'`). Fica fora da concessão de UPDATE por coluna, como `scope` e `people`: não muda depois de criado.
+  - A chave estrangeira `project_external_sources → projects` passou de RESTRICT para CASCADE. A ligação com o time do Linear é de um projeto só (chave primária org+projeto); sair junto libera o time para ser ligado de novo. As outras tabelas ligadas a projeto ou a ticket já eram CASCADE ou SET NULL, conferidas pelo catálogo. A FK do pai do ticket continua RESTRICT, e mesmo assim a cascata do projeto apaga a árvore inteira (testado com pai, filho e neto).
+  - O papel da aplicação já tinha DELETE em `projects`, com a política de organização. As cascatas rodam como dono da tabela, então não foi preciso dar DELETE nas tabelas filhas.
+  - `activity_events` não tem chave estrangeira e guarda nome do projeto e título de ticket no payload. Para não sobrar texto, o gatilho `projects_delete_activity` (BEFORE DELETE em `projects`, SECURITY DEFINER, filtrado pela organização do projeto) apaga os eventos do projeto e dos tickets dele. O papel da aplicação continua sem DELETE em `activity_events`. É a única exceção ao "o registro só cresce", e só vale ao apagar um projeto.
+  - `deleted_projects`: organização, id do projeto que existia, chave, número de tickets, quem apagou (FK RESTRICT para `people`, como `activity_events`) e quando. Sem nome, título ou texto. RLS forçado; o papel da aplicação só tem SELECT e INSERT.
+- **Thread no "Meu chat" sobre um ticket do projeto.** Uma thread aberta no chat geral com um ticket como assunto tem `ticket_id`, então sai junto com o ticket (a mensagem que a abriu fica no chat geral). Isso já acontecia ao apagar um ticket; apagar o projeto segue o mesmo caminho.
+- **API.**
+  - A regra de mudar o projeto saiu do controlador para `ProjectAdminService` (`apps/api/src/projects/project-admin.service.ts`, no `ProjectsModule`), usado pela rota e pelo MCP.
+  - `DELETE /projects/:id` com corpo `{ confirmKey }`. Respostas: 204; 409 `project_not_archived`; 409 `confirm_key_mismatch` (diferencia maiúsculas); 403 para quem não administra; 404 para quem não enxerga. Trava os tickets e depois a linha do projeto (ordem da ADR 0046) e relê arquivado e chave já com a trava.
+  - Criar token aceita `projectAdmin`: 400 sem `scope: "write"` e 403 `project_admin_forbidden` para quem não administra o projeto. A saída do token, a lista e o evento `access_token.created` mostram o alcance.
+- **MCP** (`apps/api/src/mcp/mcp-project-tools.ts`).
+  - `get_project` existe para todo token. Devolve `key`, `name`, `visibility`, `archived`, `archivedOn`, `createdOn` e `ticketCount`.
+  - As datas saem como dia (`YYYY-MM-DD`): o MCP não devolve horário de registro de linha, regra já coberta pela varredura de `mcp-tools.test.ts`.
+  - `update_project`, `archive_project`, `unarchive_project` e `delete_project` só são registradas com escrita efetiva (token `write` e chave de escrita da organização) e com o alcance. Passam pelo caminho comum das escritas: conferência fresca no Clerk, pessoa ativa, papéis relidos e origem `mcp`. Entram em `WRITE_TOOL_NAMES`, então contam nos limites por minuto.
+  - Depois de `delete_project`, os tokens do projeto somem com ele, e a chamada seguinte recebe 401.
+- **Tela.** Na criação do token, a caixa "Administrar o projeto" aparece só com "Leitura e escrita", com o aviso de que o token poderá apagar o projeto. A lista de tokens mostra o selo. Textos em pt-BR, en e es-MX.
