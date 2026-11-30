@@ -26,7 +26,7 @@ async function failure(run: () => Promise<unknown>): Promise<string | null> {
   }
 }
 
-type Seeded = { project: string; tickets: string[]; conversations: string[]; messages: string[]; contribution: string };
+type Seeded = { project: string; tickets: string[]; removed: string; conversations: string[]; messages: string[]; contribution: string };
 
 type OrgExtras = { general: string; installation: string };
 
@@ -105,10 +105,14 @@ async function seedFullProject(orgId: string, base: Ids, key: string, { general,
 
     // Eventos do projeto e dos tickets (o título vai no payload).
     await client.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, 'project.created', 'project', $3, $4)", [orgId, p, project, { name: `Projeto ${key}`, key }]);
-    await client.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, 'ticket.created', 'ticket', $3, $4)", [orgId, p, parent, { title: "Pai secreto" }]);
+    await client.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, 'ticket.created', 'ticket', $3, $4)", [orgId, p, parent, { key: `${key}-1`, title: "Pai secreto" }]);
+    // Um ticket já removido do projeto: só sobram os eventos dele, achados pela chave (a terceira cláusula do gatilho).
+    const removed = randomUUID();
+    await client.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, 'ticket.created', 'ticket', $3, $4)", [orgId, p, removed, { key: `${key}-4`, title: "Removido secreto" }]);
+    await client.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, 'ticket.deleted', 'ticket', $3, $4)", [orgId, p, removed, { key: `${key}-4`, title: "Removido secreto" }]);
     await client.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, 'ticket.updated', 'ticket', $3, '{}')", [orgId, p, grandchild]);
     await client.query("commit");
-    return { project, tickets: [parent, child, grandchild], conversations: [chat, topic, aboutTicket], messages: [opening, inTopic, inAbout], contribution };
+    return { project, tickets: [parent, child, grandchild], removed, conversations: [chat, topic, aboutTicket], messages: [opening, inTopic, inAbout], contribution };
   } catch (error) {
     await client.query("rollback");
     throw error;
@@ -218,7 +222,7 @@ describe("apagar projeto pelo papel da aplicação", () => {
     const deleted = await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${doomed.project}::uuid`);
     expect(deleted).toBe(1);
 
-    expect(await leftovers(doomed.project, doomed.tickets)).toEqual({});
+    expect(await leftovers(doomed.project, [...doomed.tickets, doomed.removed])).toEqual({});
     const remaining = await owner.query("select count(*)::int n from conversations where id = any($1::uuid[])", [doomed.conversations]);
     expect(remaining.rows[0]).toEqual({ n: 0 });
     const messages = await owner.query("select count(*)::int n from conversation_messages where id = any($1::uuid[])", [doomed.messages]);
@@ -250,6 +254,64 @@ describe("apagar projeto pelo papel da aplicação", () => {
     expect((await owner.query("select count(*)::int n from activity_events where subject_id = $1", [removed])).rows[0]).toEqual({ n: 0 });
     expect((await owner.query("select count(*)::int n from activity_events where payload::text like '%Título removido%'")).rows[0]).toEqual({ n: 0 });
     expect((await owner.query("select count(*)::int n from activity_events where subject_id = $1", [other])).rows[0]).toEqual({ n: 1 });
+  });
+
+  const event = (subject: string, kind: string, payload: object) =>
+    owner.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, $3, 'ticket', $4, $5)", [ORG, ids.person, kind, subject, payload]);
+  const eventCount = async (subject: string): Promise<number> =>
+    Number((await owner.query<{ n: string }>("select count(*) n from activity_events where subject_id = $1", [subject])).rows[0]?.n ?? 0);
+
+  it("não leva evento de ticket vivo de outro projeto cujo `payload.key` tem a chave do projeto apagado", async () => {
+    // Caso da chave de projeto trocada por SQL: o ticket vivo de STAYA guarda eventos com a chave antiga, igual à do projeto apagado.
+    const doomed = await seedFullProject(ORG, ids, "VICT", extras);
+    const alive = await seedFullProject(ORG, ids, "STAYA", extras);
+    const live = alive.tickets[1] ?? "";
+    await event(live, "ticket.created", { key: "VICT-2", title: "Vivo" });
+    await event(live, "ticket.updated", { key: "VICT-2" });
+    const before = await eventCount(live);
+    await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${doomed.project}::uuid`);
+    expect(await eventCount(live)).toBe(before);
+  });
+
+  it("não leva evento de outro projeto que cita a chave em outros campos", async () => {
+    const doomed = await seedFullProject(ORG, ids, "CITE", extras);
+    const alive = await seedFullProject(ORG, ids, "STAYB", extras);
+    const live = alive.tickets[0] ?? "";
+    const gone = randomUUID();
+    await event(live, "ticket.relation_added", { key: "STAYB-1", dependsOnKey: "CITE-1" });
+    await event(live, "ticket.relation_added", { key: "STAYB-1", relatedKey: "CITE-2" });
+    await event(gone, "ticket.deleted", { key: "STAYB-8", relatedKey: "CITE-3", title: "Removido de STAYB" });
+    const [liveBefore, goneBefore] = [await eventCount(live), await eventCount(gone)];
+    await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${doomed.project}::uuid`);
+    expect([await eventCount(live), await eventCount(gone)]).toEqual([liveBefore, goneBefore]);
+  });
+
+  it("chave reutilizada: apagar, criar outro com a mesma chave e apagar de novo não leva nada de terceiros", async () => {
+    const alive = await seedFullProject(ORG, ids, "STAYC", extras);
+    const live = alive.tickets[2] ?? "";
+    const gone = randomUUID();
+    await event(gone, "ticket.deleted", { key: "STAYC-7", title: "Removido de STAYC" });
+    const first = await seedFullProject(ORG, ids, "REUSE", extras);
+    await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${first.project}::uuid`);
+    const second = await seedFullProject(ORG, ids, "REUSE", extras);
+    expect(await eventCount(second.removed)).toBe(2);
+    const [liveBefore, goneBefore] = [await eventCount(live), await eventCount(gone)];
+    await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${second.project}::uuid`);
+    expect(await eventCount(second.removed)).toBe(0);
+    expect([await eventCount(live), await eventCount(gone)]).toEqual([liveBefore, goneBefore]);
+  });
+
+  it("não procura eventos pela chave quando ela não tem o formato de chave (ela entra numa expressão regular)", async () => {
+    const odd = await owner.query<{ id: string }>("insert into projects (org_id, name, key) values ($1, 'Chave torta', 'Q.*') returning id", [ORG]);
+    const gone = randomUUID();
+    await event(gone, "ticket.deleted", { key: "QAB-1", title: "Removido de outro projeto" });
+    await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${odd.rows[0]?.id ?? ""}::uuid`);
+    expect(await eventCount(gone)).toBe(1);
+  });
+
+  it("o gatilho roda com `search_path` fixo, `pg_temp` por último", async () => {
+    const rows = await owner.query<{ proconfig: string[] }>("select proconfig from pg_proc where proname = 'projects_delete_activity'");
+    expect(rows.rows[0]?.proconfig).toEqual(["search_path=public, pg_temp"]);
   });
 
   it("a chave fica livre para um projeto novo", async () => {
@@ -284,6 +346,6 @@ async function countsFor(seeded: Seeded): Promise<Record<string, number>> {
   out["conversation_messages"] = await q("select count(*) n from conversation_messages where conversation_id = any($1::uuid[])", [seeded.conversations]);
   out["conversation_participants"] = await q("select count(*) n from conversation_participants where conversation_id = any($1::uuid[])", [seeded.conversations]);
   out["repository_sync_pages"] = 0;
-  out["activity_events"] = await q("select count(*) n from activity_events where subject_id = any($1::text[])", [[seeded.project, ...ticketIds]]);
+  out["activity_events"] = await q("select count(*) n from activity_events where subject_id = any($1::text[])", [[seeded.project, ...ticketIds, seeded.removed]]);
   return out;
 }

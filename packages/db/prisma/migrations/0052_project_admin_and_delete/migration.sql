@@ -19,19 +19,29 @@ ALTER TABLE "project_external_sources" ADD CONSTRAINT "project_external_sources_
 --    dele saem junto. O papel da aplicação continua sem DELETE em `activity_events` (o registro só cresce); a exceção é este gatilho,
 --    que roda com o dono, só ao apagar um projeto, e só na organização do projeto (o dono não passa pelo RLS: o filtro é explícito).
 --    BEFORE: os tickets ainda existem para achar os eventos deles. Os tickets já removidos do projeto não existem mais, e o evento
---    `ticket.deleted` guarda o título: eles são achados pela chave `<CHAVE>-<n>` no payload de algum evento deles (`ticket.created` e
---    `ticket.deleted` sempre a levam), e saem todos os eventos desse assunto. A chave é única entre os projetos vivos da organização,
---    então o padrão não alcança ticket de outro projeto.
+--    `ticket.deleted` guarda o título: eles são achados pela chave `<CHAVE>-<n>` em `payload.key` de algum evento deles
+--    (`ticket.created` e `ticket.deleted` sempre a levam), e saem todos os eventos desse assunto. Proteções dessa busca:
+--    - assunto que ainda é ticket vivo de outro projeto da organização nunca sai (a chave de um projeto pode ter sido trocada por SQL
+--      e os eventos antigos do ticket vivo guardarem a chave de hoje deste projeto);
+--    - só a chave em `payload.key` conta (`dependsOnKey`, `relatedKey` e outras citações não);
+--    - a busca só roda quando a chave do projeto tem o formato de chave, porque ela entra numa expressão regular;
+--    - `search_path` fixo, com `pg_temp` por último, como pede uma função SECURITY DEFINER.
 CREATE FUNCTION projects_delete_activity() RETURNS trigger
-  LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
   DELETE FROM activity_events e
    WHERE e.org_id = OLD.org_id
      AND ((e.subject_type = 'project' AND e.subject_id = OLD.id::text)
-       OR (e.subject_type = 'ticket' AND e.subject_id IN (SELECT t.id::text FROM tickets t WHERE t.org_id = OLD.org_id AND t.project_id = OLD.id))
-       OR (e.subject_type = 'ticket' AND e.subject_id IN (
+       OR (e.subject_type = 'ticket' AND e.subject_id IN (SELECT t.id::text FROM tickets t WHERE t.org_id = OLD.org_id AND t.project_id = OLD.id)));
+  IF OLD.key ~ '^[A-Z][A-Z0-9]{1,9}$' THEN
+    DELETE FROM activity_events e
+     WHERE e.org_id = OLD.org_id
+       AND e.subject_type = 'ticket'
+       AND e.subject_id IN (
              SELECT k.subject_id FROM activity_events k
-              WHERE k.org_id = OLD.org_id AND k.subject_type = 'ticket' AND k.payload->>'key' ~ ('^' || OLD.key || '-[0-9]+$'))));
+              WHERE k.org_id = OLD.org_id AND k.subject_type = 'ticket' AND k.payload->>'key' ~ ('^' || OLD.key || '-[0-9]+$'))
+       AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.org_id = OLD.org_id AND t.id::text = e.subject_id AND t.project_id <> OLD.id);
+  END IF;
   RETURN OLD;
 END $$;
 REVOKE ALL ON FUNCTION projects_delete_activity() FROM PUBLIC;
