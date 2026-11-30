@@ -22,7 +22,7 @@ import { orConflict } from "../common/conflict.js";
 import { PROJECT_KEY_PATTERN, idSchema, nameSchema, projectRoleSchema, visibilitySchema } from "../common/schemas.js";
 import { ZodPipe, parseOutput } from "../common/zod.js";
 import { Tx } from "../db/tx.decorator.js";
-import { AgentWorkService } from "../tickets/agent-work.service.js";
+import { ProjectAdminService } from "./project-admin.service.js";
 
 const projectSchema = z.object({
   id: z.string(),
@@ -49,6 +49,8 @@ const patchSchema = z
   .strict()
   .refine((value) => Object.keys(value).length > 0, "Informe ao menos um campo.");
 const memberBodySchema = z.object({ role: projectRoleSchema }).strict();
+/** Apagar (ADR 0072): a chave do projeto digitada de novo, como confirmação. */
+const deleteSchema = z.object({ confirmKey: z.string().max(32) }).strict();
 
 type ProjectOutput = z.output<typeof projectSchema>;
 type ProjectRow = {
@@ -82,7 +84,7 @@ export class ProjectsController {
   constructor(
     @Inject(AuthorizationService) private readonly authorization: AuthorizationService,
     @Inject(ActivityService) private readonly activity: ActivityService,
-    @Inject(AgentWorkService) private readonly agentWork: AgentWorkService,
+    @Inject(ProjectAdminService) private readonly admin: ProjectAdminService,
   ) {}
 
   /** A visibilidade é aplicada ANTES de montar qualquer dado ou contagem do projeto. */
@@ -131,28 +133,19 @@ export class ProjectsController {
     @Param("id", new ZodPipe(idSchema)) id: string,
     @Body(new ZodPipe(patchSchema)) body: z.output<typeof patchSchema>,
   ): Promise<ProjectOutput> {
-    const current = await this.findVisible(tx, principal.actor, id);
-    this.authorization.manageProject(principal.actor, id);
-    const archivedAt =
-      body.archived === undefined ? undefined : body.archived ? (current.archivedAt ?? new Date()) : null;
-    // Ordem das travas (ADR 0046): os tickets (marcadores) antes da linha do projeto, que é sempre a última.
-    if (archivedAt && !current.archivedAt) await this.agentWork.endForArchivedProject(tx, principal, id);
-    const project = await tx.project.update({
-      where: { orgId_id: { orgId: current.orgId, id } },
-      data: {
-        ...(body.name !== undefined ? { name: body.name } : {}),
-        ...(body.visibility !== undefined ? { visibility: body.visibility } : {}),
-        ...(archivedAt !== undefined ? { archivedAt } : {}),
-      },
-      include: withRelations,
-    });
-    await this.activity.record(tx, principal, {
-      kind: "project.updated",
-      subjectType: "project",
-      subjectId: id,
-      payload: body,
-    });
-    return toOutput(project);
+    return toOutput(await this.admin.update(tx, principal, id, body));
+  }
+
+  /** Apaga o projeto arquivado e tudo o que é dele (ADR 0072). A tela ainda não tem o botão; o MCP usa o mesmo serviço. */
+  @Delete(":id")
+  @HttpCode(204)
+  async remove(
+    @Tx() tx: TenantClient,
+    @CurrentPrincipal() principal: Principal,
+    @Param("id", new ZodPipe(idSchema)) id: string,
+    @Body(new ZodPipe(deleteSchema)) body: z.output<typeof deleteSchema>,
+  ): Promise<void> {
+    await this.admin.remove(tx, principal, id, body.confirmKey);
   }
 
   @Put(":id/members/:personId")
@@ -256,11 +249,7 @@ export class ProjectsController {
   }
 
   /** Inexistente, de outra organização (RLS) ou privado sem papel: todos viram o mesmo 404. */
-  private async findVisible(tx: TenantClient, actor: Principal["actor"], id: string) {
-    const project = await tx.project.findFirst({ where: { id }, include: withRelations });
-    if (!project || !this.authorization.canView(actor, project)) {
-      throw new NotFoundException("Projeto não encontrado.");
-    }
-    return project;
+  private findVisible(tx: TenantClient, actor: Principal["actor"], id: string) {
+    return this.admin.findVisible(tx, actor, id);
   }
 }

@@ -325,6 +325,7 @@ describe("nada de pessoa nem de id em nenhuma resposta", () => {
       ["list_tickets", {}],
       ["list_tickets", { under: "PRIV-1" }],
       ["get_project_overview", {}],
+      ["get_project", {}],
       ["get_ticket", { key: "PRIV-777" }],
       ["list_tickets", { status: ["nope"] }],
     ];

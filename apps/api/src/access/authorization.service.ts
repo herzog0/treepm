@@ -153,6 +153,10 @@ export class AuthorizationService {
   canView(actor: Actor, project: ProjectAccess): boolean {
     return canViewProject(actor, project);
   }
+  /** Pode administrar o projeto (renomear, arquivar, apagar; ADR 0072): administrador da organização ou gerente do projeto. */
+  canManage(actor: Actor, projectId: string): boolean {
+    return canManageProject(actor, projectId);
+  }
   visible<Project extends ProjectAccess>(actor: Actor, projects: readonly Project[]): Project[] {
     return visibleProjects(actor, projects);
   }

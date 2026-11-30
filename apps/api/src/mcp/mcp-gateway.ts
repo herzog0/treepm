@@ -24,6 +24,7 @@ import { withStructureTimeoutTranslation } from "../tickets/structure-lock.js";
 import { TicketsService } from "../tickets/tickets.service.js";
 import { LabelsService } from "../tickets/labels.service.js";
 import { LinearImportService } from "../linear/linear-import.service.js";
+import { ProjectAdminService } from "../projects/project-admin.service.js";
 import { isConnectionWaitTimeout } from "../common/connection-wait.js";
 import { createProjectServer } from "./mcp-server.js";
 import type { RunInTenant } from "./mcp-tools.js";
@@ -92,6 +93,7 @@ export class McpGateway {
     @Inject(ConversationService) private readonly conversations: ConversationService,
     @Inject(LinearImportService) private readonly linearImports: LinearImportService,
     @Inject(LabelsService) private readonly labels: LabelsService,
+    @Inject(ProjectAdminService) private readonly projects: ProjectAdminService,
   ) {
     this.ipLimiter = new RateLimiter(clock, IP_LIMIT_PER_MINUTE, IP_WINDOW_MS);
     this.writeLimiter = new RateLimiter(clock, WRITE_LIMIT_PER_MINUTE, IP_WINDOW_MS);
@@ -114,7 +116,7 @@ export class McpGateway {
       const services = { tickets: this.tickets, comments: this.comments, agentWork: this.agentWork, authorization: this.authorization, labels: this.labels };
       // O Linear (ADR 0062, seção 5) só existe com a ligação configurada no servidor, como as rotas (`LinearEnabledGuard`).
       const linear = linearEnabled(this.config) ? { imports: this.linearImports, authorization: this.authorization } : undefined;
-      return createProjectServer(run, this.query, base, canWrite ? { services, context: { ...base, tokenId: resolved.tokenId, fresh: resolved.fresh } } : undefined, resolved.people ? { assignablePeople: (tx, projectId) => this.tickets.assignablePeople(tx, projectId) } : undefined, resolved.people ? { activity: this.ticketActivity, conversations: this.conversations, authorization: this.authorization } : undefined, linear);
+      return createProjectServer(run, this.query, base, canWrite ? { services, context: { ...base, tokenId: resolved.tokenId, fresh: resolved.fresh, projectAdmin: resolved.projectAdmin } } : undefined, resolved.people ? { assignablePeople: (tx, projectId) => this.tickets.assignablePeople(tx, projectId) } : undefined, resolved.people ? { activity: this.ticketActivity, conversations: this.conversations, authorization: this.authorization } : undefined, linear, this.projects);
     };
     this.handler = createMcpHandler(factory, {
       legacy: "stateless",

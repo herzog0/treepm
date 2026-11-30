@@ -12,6 +12,8 @@ import { PEOPLE_COMMENT_TOOL_DEFINITIONS, PeopleReadTools } from "./mcp-people-r
 import type { PeopleReadServices } from "./mcp-people-read.js";
 import { LINEAR_READ_PEOPLE_TOOL_DEFINITIONS, LINEAR_READ_TOOL_DEFINITIONS, LINEAR_WRITE_TOOL_DEFINITIONS, LinearTools } from "./mcp-linear-tools.js";
 import type { LinearServices } from "./mcp-linear-tools.js";
+import { PROJECT_ADMIN_TOOL_DEFINITIONS, PROJECT_READ_TOOL_DEFINITIONS, ProjectAdminTools } from "./mcp-project-tools.js";
+import type { ProjectAdminService } from "../projects/project-admin.service.js";
 
 const ANNOTATIONS = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 const WRITE_ANNOTATIONS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
@@ -74,6 +76,8 @@ export function createProjectServer(
   reads?: PeopleReadServices,
   /** Só com a ligação do Linear configurada no servidor (`linearEnabled`): sem ela as três ferramentas do Linear não existem. */
   linear?: LinearServices,
+  /** As regras do projeto (ADR 0072): `get_project` para todos; mudar o projeto só com escrita e o alcance de administrar. */
+  projects?: ProjectAdminService,
 ): McpServer {
   const server = new McpServer(
     { name: "treepm", version: "0.1.0" },
@@ -97,6 +101,8 @@ export function createProjectServer(
   server.registerTool("get_work_queue", { ...register.get_work_queue, annotations: ANNOTATIONS }, (input) => guarded("get_work_queue", () => tools.getWorkQueue(input)));
   server.registerTool("get_project_overview", { ...register.get_project_overview, annotations: ANNOTATIONS }, () => guarded("get_project_overview", () => tools.getProjectOverview()));
   server.registerTool("list_labels", { ...register.list_labels, annotations: ANNOTATIONS }, () => guarded("list_labels", () => tools.listLabels()));
+  const projectTools = projects ? new ProjectAdminTools(run, projects, { ...context, people }, write?.context.projectAdmin === true ? new WriteTools(run, write.services, tools, write.context) : undefined) : undefined;
+  if (projectTools) server.registerTool("get_project", { ...PROJECT_READ_TOOL_DEFINITIONS.get_project, annotations: ANNOTATIONS }, () => guarded("get_project", () => projectTools.getProject()));
   if (people) server.registerTool("list_people", { ...PEOPLE_READ_TOOL_DEFINITIONS.list_people, annotations: ANNOTATIONS }, () => guarded("list_people", () => tools.listPeople()));
   // Comentários, histórico e conversas (ADR 0062, fatia 3): só leitura, só com o alcance de pessoas efetivo.
   if (people && reads) {
@@ -128,6 +134,14 @@ export function createProjectServer(
     server.registerTool("clear_impediment", { ...WRITE_TOOL_DEFINITIONS.clear_impediment, annotations: WRITE_ANNOTATIONS }, (input) => guarded("clear_impediment", () => writer.clearImpediment(input)));
     if (people) server.registerTool("set_ticket_assignees", { ...PEOPLE_WRITE_TOOL_DEFINITIONS.set_ticket_assignees, annotations: { ...WRITE_ANNOTATIONS, idempotentHint: true } }, (input) => guarded("set_ticket_assignees", () => writer.setTicketAssignees(input)));
     server.registerTool("set_agent_work", { ...WRITE_TOOL_DEFINITIONS.set_agent_work, annotations: WRITE_ANNOTATIONS }, (input) => guarded("set_agent_work", () => writer.setAgentWork(input)));
+    // Administrar o projeto (ADR 0072): só para token com o alcance próprio. Apagar é destrutivo; arquivar e desarquivar repetidos não mudam nada.
+    if (projectTools && write.context.projectAdmin === true) {
+      const defs = PROJECT_ADMIN_TOOL_DEFINITIONS;
+      server.registerTool("update_project", { ...defs.update_project, annotations: { ...WRITE_ANNOTATIONS, idempotentHint: true } }, (input) => guarded("update_project", () => projectTools.updateProject(input)));
+      server.registerTool("archive_project", { ...defs.archive_project, annotations: { ...WRITE_ANNOTATIONS, idempotentHint: true } }, () => guarded("archive_project", () => projectTools.archiveProject()));
+      server.registerTool("unarchive_project", { ...defs.unarchive_project, annotations: { ...WRITE_ANNOTATIONS, idempotentHint: true } }, () => guarded("unarchive_project", () => projectTools.unarchiveProject()));
+      server.registerTool("delete_project", { ...defs.delete_project, annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true } }, (input) => guarded("delete_project", () => projectTools.deleteProject(input)));
+    }
     if (linearTools) {
       // Falam com o Linear (um sistema de fora): `openWorldHint`.
       const linearWrite = { ...WRITE_ANNOTATIONS, openWorldHint: true };

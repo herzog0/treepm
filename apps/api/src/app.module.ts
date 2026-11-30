@@ -19,6 +19,7 @@ import { MeService } from "./me/me.service.js";
 import { QueryModule } from "./query/query.module.js";
 import { PeopleController } from "./people/people.controller.js";
 import { ProjectsController } from "./projects/projects.controller.js";
+import { ProjectsModule } from "./projects/projects.module.js";
 import { TicketsModule } from "./tickets/tickets.module.js";
 import { LabelsController } from "./tickets/labels.controller.js";
 import { IdeasController } from "./tickets/ideas.controller.js";
@@ -28,7 +29,7 @@ import { TicketsController } from "./tickets/tickets.controller.js";
 import { TeamsController } from "./teams/teams.controller.js";
 
 @Module({
-  imports: [ConfigModule, AuthModule, AccessModule, DbModule, TicketsModule, AssistantModule, GithubModule, QueryModule, AccessTokensModule, McpModule, AiConsentModule, LinearModule],
+  imports: [ConfigModule, AuthModule, AccessModule, DbModule, TicketsModule, AssistantModule, GithubModule, QueryModule, AccessTokensModule, McpModule, AiConsentModule, LinearModule, ProjectsModule],
   controllers: [
     HealthController,
     MeController,

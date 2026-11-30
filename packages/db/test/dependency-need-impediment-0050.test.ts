@@ -206,9 +206,10 @@ describe("migrations 0049, 0050 e 0051, em ordem, sobre dados da 0048", () => {
     const solo = await t("todo");
     await db.query("insert into ticket_relations (org_id, project_id, from_ticket_id, to_ticket_id, kind) values ('o', $1, $2, $3, 'depends_on')", [project, solo, a]);
 
+    const studied = ["0049_linear_overwrite", "0050_dependency_need_and_impediment", "0051_parent_status_derived"];
     const names = readdirSync(MIGRATIONS).filter((m) => /^\d{4}_/.test(m)).sort();
-    expect(names.filter((m) => m >= "0049")).toEqual(["0049_linear_overwrite", "0050_dependency_need_and_impediment", "0051_parent_status_derived"]);
-    for (const name of names.filter((m) => m >= "0049")) await db.query(readFileSync(`${MIGRATIONS}${name}/migration.sql`, "utf8"));
+    expect(names.filter((m) => m >= "0049" && m < "0052")).toEqual(studied);
+    for (const name of studied) await db.query(readFileSync(`${MIGRATIONS}${name}/migration.sql`, "utf8"));
 
     expect((await db.query("select need from ticket_relations where from_ticket_id = $1", [solo])).rows).toEqual([{ need: "start" }]);
     expect((await db.query("select status, impediment_reason from tickets where id = $1", [parent])).rows[0]).toEqual({ status: "done", impediment_reason: null });

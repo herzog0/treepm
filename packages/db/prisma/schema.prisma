@@ -89,6 +89,7 @@ model Organization {
   projectLabels              ProjectLabel[]
   ticketLabels               TicketLabel[]
   projectLabelOrigins        ProjectLabelOrigin[]
+  deletedProjects            DeletedProject[]
 
   @@map("organizations")
 }
@@ -136,6 +137,7 @@ model Person {
   externalSourcesLinked  ProjectExternalSource[]    @relation("ExternalSourceLinkedBy")
   externalImportRunsStarted ExternalImportRun[]     @relation("ImportRunStartedBy")
   externalHistoryEntries ExternalHistoryEntry[]    @relation("HistoryEntryActor")
+  projectsDeleted        DeletedProject[]
 
   @@id([orgId, id])
   @@unique([orgId, clerkUserId])
@@ -417,6 +419,27 @@ model ActivityEvent {
   @@map("activity_events")
 }
 
+/// O registro de um projeto apagado (ADR 0072; migration 0052): quem, quando, a chave e quantos tickets havia. Sem nome, título nem
+/// texto. O papel da aplicação só grava e lê. Os eventos do projeto e dos tickets dele em `activity_events` saem junto com o projeto
+/// (gatilho `projects_delete_activity`, que o Prisma não modela).
+model DeletedProject {
+  orgId             String   @map("org_id")
+  id                String   @default(dbgenerated("app_uuid_v7()")) @db.Uuid
+  /// O id do projeto que existia (sem chave estrangeira: ele não existe mais).
+  projectId         String   @map("project_id") @db.Uuid
+  projectKey        String   @map("project_key")
+  ticketCount       Int      @map("ticket_count")
+  deletedByPersonId String   @map("deleted_by_person_id") @db.Uuid
+  deletedAt         DateTime @default(now()) @map("deleted_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [orgId], references: [orgId])
+  deletedBy    Person       @relation(fields: [orgId, deletedByPersonId], references: [orgId, id])
+
+  @@id([orgId, id])
+  @@index([orgId, deletedAt])
+  @@map("deleted_projects")
+}
+
 /// open | ticket_created | discarded (check no banco). Remover o ticket criado só anula `createdTicketId`
 /// (ON DELETE SET NULL (created_ticket_id), ação que o Prisma não modela: ver a migration 0005).
 model TicketConversation {
@@ -669,6 +692,9 @@ model AccessToken {
   scope       String    @default("read")
   /// Alcance "pessoas e conversas" (ADR 0062), independente de `scope`. Não muda depois de criado (fora da concessão de UPDATE).
   people      Boolean   @default(false)
+  /// Alcance "administrar o projeto" (ADR 0072): renomear, arquivar e apagar o projeto pelo MCP. Só com `scope` write (check no
+  /// banco); não muda depois de criado (fora da concessão de UPDATE).
+  projectAdmin Boolean  @default(false) @map("project_admin")
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
   revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
   lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(3)
@@ -922,7 +948,8 @@ model ProjectExternalSource {
   linkedAt              DateTime @default(now()) @map("linked_at") @db.Timestamptz(3)
 
   organization Organization @relation(fields: [orgId], references: [orgId])
-  project      Project      @relation(fields: [orgId, projectId], references: [orgId, id], onDelete: Restrict)
+  /// Cascata desde a migration 0052 (ADR 0072): apagar o projeto leva a ligação e libera o time.
+  project      Project      @relation(fields: [orgId, projectId], references: [orgId, id], onDelete: Cascade)
   linkedBy     Person       @relation("ExternalSourceLinkedBy", fields: [orgId, linkedByPersonId], references: [orgId, id])
 
   @@id([orgId, projectId])

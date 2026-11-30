@@ -612,3 +612,36 @@ describe("Configurações › MCP: o alcance \"Pessoas e conversas\" (ADR 0062)"
     expect(within(list).getAllByText("Pessoas e conversas")).toHaveLength(1);
   });
 });
+
+// ADR 0072: o alcance "administrar o projeto" na criação do token, só com escrita, com o aviso de que o token poderá apagar o projeto.
+describe("o alcance de administrar o projeto", () => {
+  it("só aparece com escrita, nasce desligada, avisa que o token poderá apagar o projeto e vai na criação", async () => {
+    const { client, user } = setup({ me: makeMe({ mcp: true }) });
+    await within(section()).findByRole("textbox", { name: "Nome" });
+    expect(within(section()).queryByRole("checkbox", { name: "Administrar o projeto" })).not.toBeInTheDocument();
+    await user.click(within(section()).getByRole("radio", { name: "Leitura e escrita" }));
+    const box = within(section()).getByRole("checkbox", { name: "Administrar o projeto" });
+    expect(box).not.toBeChecked();
+    expect(within(section()).getByText(/poderá renomear, arquivar e APAGAR este projeto/)).toBeInTheDocument();
+    await user.click(box);
+    await user.type(within(section()).getByRole("textbox", { name: "Nome" }), "Administra");
+    await user.click(within(section()).getByRole("button", { name: "Criar token" }));
+    expect(client.createAccessToken).toHaveBeenCalledWith(expect.objectContaining({ name: "Administra", scope: "write", projectAdmin: true }));
+  });
+
+  it("marcar e voltar para leitura: a chamada não leva o alcance", async () => {
+    const { client, user } = setup({ me: makeMe({ mcp: true }) });
+    await user.click(await within(section()).findByRole("radio", { name: "Leitura e escrita" }));
+    await user.click(within(section()).getByRole("checkbox", { name: "Administrar o projeto" }));
+    await user.click(within(section()).getByRole("radio", { name: "Só leitura" }));
+    await user.type(within(section()).getByRole("textbox", { name: "Nome" }), "Leitura");
+    await user.click(within(section()).getByRole("button", { name: "Criar token" }));
+    expect(client.createAccessToken).toHaveBeenCalledWith(expect.not.objectContaining({ projectAdmin: true }));
+  });
+
+  it("a lista de tokens mostra o alcance de quem o tem", async () => {
+    setup({ mcp: { tokens: [makeToken("a", "Administra", { scope: "write", projectAdmin: true }), makeToken("b", "Comum")] } });
+    const list = await within(section()).findByRole("list", { name: "Seus tokens" });
+    expect(within(list).getAllByText("Administrar o projeto")).toHaveLength(1);
+  });
+});

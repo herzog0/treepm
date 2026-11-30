@@ -104,7 +104,8 @@
     "errors": {
       "limit": "Ya tienes 10 tokens activos. Revoca alguno antes de crear otro.",
       "projectGone": "El proyecto ya no existe o no lo ves.",
-      "projects": "No se pudieron cargar los proyectos."
+      "projects": "No se pudieron cargar los proyectos.",
+      "projectAdminForbidden": "Solo quien administra el proyecto puede crear un token que lo administre."
     },
     "writeSwitch": {
       "label": "Permitir escritura por MCP",
@@ -136,6 +137,10 @@
       "label": "Personas y conversaciones",
       "hint": "El cliente de IA recibirá nombres de personas, responsables, comentarios, el historial de los tickets y las conversaciones del proyecto en las que participas, incluidos mensajes de otras personas, y podrá definir responsables si el token también es de escritura. Vale en cada llamada, mientras el interruptor de la organización siga activado.",
       "off": "El alcance de personas y conversaciones está desactivado en la organización: un administrador debe activarlo antes de que puedas crear un token con él."
+    },
+    "projectAdmin": {
+      "label": "Administrar el proyecto",
+      "hint": "El token podrá renombrar, archivar y BORRAR este proyecto, con todos sus tickets, comentarios y conversaciones, sin copia y sin vuelta atrás. Solo quien administra el proyecto crea un token así; márcalo solo si el cliente de IA lo necesita."
     }
   },
   "ai": {

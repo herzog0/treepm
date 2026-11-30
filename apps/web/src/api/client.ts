@@ -529,6 +529,8 @@ const accessTokenSchema = z.object({
   scope: z.enum(["read", "write"]).optional(),
   /** O alcance "pessoas e conversas" (ADR 0062), independente de `scope`; ausente em uma API antiga: sem ele. */
   people: z.boolean().optional(),
+  /** O alcance "administrar o projeto" (ADR 0072), só com escrita; ausente em uma API antiga: sem ele. */
+  projectAdmin: z.boolean().optional(),
   name: z.string(),
   project: z.object({ id: z.string(), key: z.string() }),
   tokenPrefix: z.string(),
@@ -674,6 +676,8 @@ export interface CreateAccessTokenBody {
   scope?: "read" | "write";
   /** O alcance "pessoas e conversas" (ADR 0062); padrão da API: desligado. */
   people?: boolean;
+  /** O alcance "administrar o projeto" (ADR 0072): só com `scope: "write"`; padrão da API: desligado. */
+  projectAdmin?: boolean;
 }
 
 export interface ImportItem {

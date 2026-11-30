@@ -25,7 +25,7 @@ import { ORG, OTHER_ORG, as } from "./world.js";
 // e da mesma organização); qualquer falha é 403 `act_as_not_allowed` com o mesmo corpo, e a requisição NÃO é atendida como o administrador.
 const h = useHarness({ ...GITHUB_CONFIG, CREDENTIALS_ENCRYPTION_KEY: LINEAR_KEY_BASE64, ANTHROPIC_API_KEY: AI_CONFIG.ANTHROPIC_API_KEY, TYPESAFE_API_KEY: AI_CONFIG.TYPESAFE_API_KEY });
 /** Rotas autenticadas da API hoje; muda junto com os controladores. */
-const EXPECTED_ROUTES = 121; // +5 das etiquetas (ADR 0065): GET/POST projects/:id/labels, PATCH/DELETE projects/:id/labels/:labelId, POST tickets/:id/labels; +2 do impedimento (ADR 0068): PUT/DELETE tickets/:id/impediment
+const EXPECTED_ROUTES = 122; // +1 de apagar projeto (ADR 0072): DELETE projects/:id; +5 das etiquetas (ADR 0065): GET/POST projects/:id/labels, PATCH/DELETE projects/:id/labels/:labelId, POST tickets/:id/labels; +2 do impedimento (ADR 0068): PUT/DELETE tickets/:id/impediment
 const UUID = "0190c0de-0000-7000-8000-000000000001";
 
 /** Todas as rotas autenticadas de todos os controladores da aplicação (método e caminho com os parâmetros trocados por um uuid). */
@@ -59,6 +59,7 @@ describe("toda rota recusa 'entrar como' fora da regra, sem efeito", () => {
     expect(routes.length).toBe(EXPECTED_ROUTES);
     expect(routes.some((r) => r.method === "GET" && r.path === "/api/me")).toBe(true);
     expect(routes.some((r) => r.method === "POST" && r.path === "/api/people/test")).toBe(true);
+    expect(routes.some((r) => r.method === "DELETE" && r.path === `/api/projects/${UUID}`)).toBe(true);
   });
 
   const cases: Case[] = [
@@ -97,6 +98,19 @@ describe("toda rota recusa 'entrar como' fora da regra, sem efeito", () => {
     expect(wrong).toEqual([]);
     expect(bodies.size).toBe(1);
     expect(await snapshot(h.pool)).toEqual(before);
+  });
+
+  it("DELETE /api/projects/:id (ADR 0072) com projeto arquivado e chave certa: recusa fora da regra e o projeto fica", async () => {
+    active = (await createTestPerson(h, "Ativa")).id;
+    const project = h.world().projects.priv;
+    await h.pool.query("update projects set archived_at = now() where id = $1", [project]);
+    for (const [session, header] of [[as("manager"), active], [as("admin"), h.world().people.manager]] as const) {
+      const res = await h.call("DELETE", `/api/projects/${project}`, session, { confirmKey: "PRIV" }, { [ACT_AS]: header });
+      expect(res.status).toBe(403);
+      expect(errorCode(res)).toBe("act_as_not_allowed");
+    }
+    expect((await h.pool.query("select 1 from projects where id = $1", [project])).rows).toHaveLength(1);
+    expect((await h.pool.query("select 1 from deleted_projects")).rows).toHaveLength(0);
   });
 
   it("todas as recusas têm exatamente o mesmo corpo (não revelam o motivo)", async () => {

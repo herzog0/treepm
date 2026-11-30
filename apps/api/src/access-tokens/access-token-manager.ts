@@ -18,6 +18,7 @@ type TokenRow = {
   tokenPrefix: string;
   scope: string;
   people: boolean;
+  projectAdmin: boolean;
   createdAt: Date;
   lastUsedAt: Date | null;
   expiresAt: Date;
@@ -36,6 +37,7 @@ function view(row: TokenRow): Omit<TokenOutput, never> {
     tokenPrefix: row.tokenPrefix,
     scope: row.scope === "write" ? ("write" as const) : ("read" as const),
     people: row.people,
+    projectAdmin: row.projectAdmin,
     createdAt: row.createdAt.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     expiresAt: row.expiresAt.toISOString(),
@@ -122,6 +124,10 @@ export class AccessTokenManager {
     // O RLS esconde projetos de outra organização; privado sem papel também vira 404, como nas outras rotas.
     const project = await tx.project.findFirst({ where: { id: body.projectId }, select: { id: true, key: true, visibility: true } });
     if (!project || !this.authorization.canView(principal.actor, project)) throw new NotFoundException("Projeto não encontrado.");
+    // Administrar o projeto pelo token (ADR 0072) só para quem o administra pela tela.
+    if (body.projectAdmin && !this.authorization.canManage(principal.actor, project.id)) {
+      throw new ForbiddenException({ code: "project_admin_forbidden", message: "Só quem administra o projeto cria um token que o administra." });
+    }
 
     // Serializa as criações da mesma pessoa: sem isto, duas simultâneas contariam 9 e passariam as duas.
     await tx.$queryRaw`select 1 from people where org_id = ${orgId} and id = ${principal.person.id}::uuid for update`;
@@ -147,6 +153,7 @@ export class AccessTokenManager {
         tokenHash: built.hash,
         scope: body.scope,
         people: body.people,
+        projectAdmin: body.projectAdmin,
         expiresAt: new Date(now + body.expiresInDays * DAY_MS),
       },
       include: withProject,
@@ -155,7 +162,7 @@ export class AccessTokenManager {
       kind: "access_token.created",
       subjectType: "project",
       subjectId: project.id,
-      payload: { tokenId: row.id, name: row.name, projectKey: project.key, tokenPrefix: row.tokenPrefix, scope: row.scope, people: row.people },
+      payload: { tokenId: row.id, name: row.name, projectKey: project.key, tokenPrefix: row.tokenPrefix, scope: row.scope, people: row.people, projectAdmin: row.projectAdmin },
     });
     return parseOutput(createdTokenSchema, { ...view(row), token: built.token });
   }

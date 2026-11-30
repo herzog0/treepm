@@ -50,6 +50,8 @@ export type ResolveResult =
        * chamada seguinte.
        */
       people: boolean;
+      /** O alcance "administrar o projeto" (ADR 0072), só com `scope` write (o banco garante). */
+      projectAdmin: boolean;
       /** `true` quando a participação no Clerk foi conferida de novo agora, sem a memória de 5 minutos (exigido para escrever). */
       fresh: boolean;
     }
@@ -182,6 +184,7 @@ export class AccessTokenService {
         scope: again.scope === "write" ? "write" : "read",
         writeEnabled: again.organization.mcpWriteEnabled,
         people: again.people && again.organization.mcpPeopleEnabled,
+        projectAdmin: again.projectAdmin && again.scope === "write",
         fresh,
       };
     });

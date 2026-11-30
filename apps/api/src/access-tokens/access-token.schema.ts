@@ -16,8 +16,11 @@ export const createTokenSchema = z
     scope: z.enum(["read", "write"]).default("read"),
     /** Alcance "pessoas e conversas" (ADR 0062), independente de `scope`; desligado por padrão e fixo depois de criado. */
     people: z.boolean().default(false),
+    /** Alcance "administrar o projeto" (ADR 0072): renomear, arquivar e apagar pelo MCP. Só com `scope: write`; fixo depois de criado. */
+    projectAdmin: z.boolean().default(false),
   })
-  .strict();
+  .strict()
+  .refine((body) => !body.projectAdmin || body.scope === "write", { message: "O alcance de administrar o projeto exige escrita.", path: ["projectAdmin"] });
 export type CreateTokenBody = z.output<typeof createTokenSchema>;
 
 export const mcpSwitchSchema = z.object({ mcpEnabled: z.boolean() }).strict();
@@ -34,6 +37,7 @@ export const tokenSchema = z.object({
   tokenPrefix: z.string(),
   scope: z.enum(["read", "write"]),
   people: z.boolean(),
+  projectAdmin: z.boolean(),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
   expiresAt: z.string(),
