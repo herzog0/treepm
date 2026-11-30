@@ -4,7 +4,8 @@ import { appPrisma, asTenant, ownerPool, seedOrg } from "./helpers.js";
 import type { Ids } from "./helpers.js";
 import type { PrismaClient } from "../src/index.js";
 
-// Migration 0037 (ADR 0060, TREEPM-428): credencial cifrada por pessoa e vínculo permanente do projeto com um time do Linear.
+// Migration 0037 (ADR 0060, TREEPM-428): credencial cifrada por pessoa e vínculo do projeto com um time do Linear
+// (permanente enquanto o projeto existir; apagar o projeto leva o vínculo desde a migration 0052).
 const ORG_1 = "org_L37a";
 const ORG_2 = "org_L37b";
 let owner: pg.Pool;
@@ -115,15 +116,15 @@ describe("project_external_sources (vínculo permanente)", () => {
     expect(rows[0]).toMatchObject({ provider: "linear", externalTeamKey: "ENG", externalWorkspaceId: "ws-1" });
   });
 
-  it("apagar o projeto ligado, pelo papel da aplicação, falha (a FK é RESTRICT, não CASCADE)", async () => {
-    const del = await failure(() => asTenant(prisma, ORG_1, (tx) => tx.$executeRaw`delete from projects where org_id = ${ORG_1} and id = ${a.project}::uuid`));
-    expect(del).toMatch(/foreign key|violates|restrict/i);
-    const rows = await owner.query("select 1 from projects where id = $1::uuid", [a.project]);
-    expect(rows.rows).toHaveLength(1);
-    expect((await owner.query("select 1 from project_external_sources where project_id = $1::uuid", [a.project])).rows).toHaveLength(1);
-    // O banco registra a regra: ON DELETE RESTRICT (confdeltype 'r').
+  it("apagar o projeto ligado leva a ligação junto (a FK era RESTRICT; virou CASCADE na migration 0052, ADR 0072)", async () => {
+    const r = await owner.query<{ id: string }>("insert into projects (org_id, name, key) values ($1,'Apagável','DEL') returning id", [ORG_1]);
+    const doomed = r.rows[0]?.id ?? "";
+    expect(await failure(() => source(ORG_1, doomed, a.person, "team-doomed"))).toBeNull();
+    expect(await failure(() => asTenant(prisma, ORG_1, (tx) => tx.$executeRaw`delete from projects where org_id = ${ORG_1} and id = ${doomed}::uuid`))).toBeNull();
+    expect((await owner.query("select 1 from project_external_sources where project_id = $1::uuid", [doomed])).rows).toHaveLength(0);
+    // O banco registra a regra: ON DELETE CASCADE (confdeltype 'c').
     const fk = await owner.query("select confdeltype from pg_constraint where conname = 'project_external_sources_org_id_project_id_fkey'");
-    expect(fk.rows).toEqual([{ confdeltype: "r" }]);
+    expect(fk.rows).toEqual([{ confdeltype: "c" }]);
   });
 
   it("o papel da aplicação NÃO atualiza (nem uma coluna) nem apaga", async () => {
