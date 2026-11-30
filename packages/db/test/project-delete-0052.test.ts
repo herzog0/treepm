@@ -234,6 +234,24 @@ describe("apagar projeto pelo papel da aplicação", () => {
     expect((await owner.query("select count(*)::int n from conversations where id = $1", [extras.general])).rows[0]).toEqual({ n: 1 });
   });
 
+  it("leva também os eventos de tickets já removidos do projeto (o `ticket.deleted` guarda o título), achados pela chave", async () => {
+    const doomed = await seedFullProject(ORG, ids, "ORPH", extras);
+    const kept = await seedFullProject(ORG, ids, "ORPHX", extras);
+    void kept;
+    const removed = randomUUID();
+    const event = (subject: string, kind: string, payload: object) =>
+      owner.query("insert into activity_events (org_id, actor_person_id, kind, subject_type, subject_id, payload) values ($1, $2, $3, 'ticket', $4, $5)", [ORG, ids.person, kind, subject, payload]);
+    await event(removed, "ticket.created", { key: "ORPH-9", title: "Título removido" });
+    await event(removed, "ticket.updated", { from: { title: "Título removido" } });
+    await event(removed, "ticket.deleted", { key: "ORPH-9", title: "Título removido" });
+    const other = randomUUID();
+    await event(other, "ticket.deleted", { key: "ORPHX-9", title: "De outro projeto" });
+    await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${doomed.project}::uuid`);
+    expect((await owner.query("select count(*)::int n from activity_events where subject_id = $1", [removed])).rows[0]).toEqual({ n: 0 });
+    expect((await owner.query("select count(*)::int n from activity_events where payload::text like '%Título removido%'")).rows[0]).toEqual({ n: 0 });
+    expect((await owner.query("select count(*)::int n from activity_events where subject_id = $1", [other])).rows[0]).toEqual({ n: 1 });
+  });
+
   it("a chave fica livre para um projeto novo", async () => {
     const doomed = await seedFullProject(ORG, ids, "AGAIN", extras);
     await asTenant(prisma, ORG, (tx) => tx.$executeRaw`delete from projects where id = ${doomed.project}::uuid`);

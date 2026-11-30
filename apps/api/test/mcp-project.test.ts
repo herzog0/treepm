@@ -120,6 +120,18 @@ describe("delete_project", () => {
     expect(refused(await h.tool(t, "PRIV", "delete_project", {}))).toBe(true);
     expect(await h.rows("select 1 from projects where id = $1", [priv()])).toHaveLength(1);
   });
+  it("chamada direta sem o alcance, ou com a chave de escrita da organização desligada, não apaga", async () => {
+    const admin = await setup();
+    const plain = await token({ projectAdmin: false });
+    await h.tool(admin, "PRIV", "archive_project");
+    const withoutScope = await h.tool(plain, "PRIV", "delete_project", { confirmKey: "PRIV" });
+    expect(withoutScope.isError || withoutScope.raw["error"] !== undefined).toBe(true);
+    await keys(false);
+    const writeOff = await h.tool(admin, "PRIV", "delete_project", { confirmKey: "PRIV" });
+    expect(writeOff.isError || writeOff.raw["error"] !== undefined).toBe(true);
+    expect(await h.rows("select 1 from projects where id = $1", [priv()])).toHaveLength(1);
+    expect(await h.rows("select 1 from deleted_projects")).toHaveLength(0);
+  });
   it("recusa quem não administra mais o projeto", async () => {
     const t = await setup();
     await h.tool(t, "PRIV", "archive_project");
