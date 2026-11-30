@@ -104,7 +104,8 @@
     "errors": {
       "limit": "You already have 10 active tokens. Revoke one before creating another.",
       "projectGone": "The project no longer exists or you can't see it.",
-      "projects": "Couldn't load the projects."
+      "projects": "Couldn't load the projects.",
+      "projectAdminForbidden": "Only people who manage the project can create a token that manages it."
     },
     "writeSwitch": {
       "label": "Allow MCP writes",
@@ -135,6 +136,10 @@
       "label": "People and conversations",
       "hint": "The AI client will receive the names of people, assignees, comments, the history of tickets and the conversations of the project you take part in, including messages from other people, and can set assignees if the token can also write. It applies on every call, as long as the organization switch stays on.",
       "off": "The people and conversations scope is off for the organization: an administrator has to turn it on before you can create a token with it."
+    },
+    "projectAdmin": {
+      "label": "Manage the project",
+      "hint": "The token will be able to rename, archive and DELETE this project, with all its tickets, comments and conversations, with no copy and no undo. Only people who manage the project can create such a token; check it only if the AI client needs it."
     }
   },
   "ai": {

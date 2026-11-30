@@ -143,6 +143,8 @@ interface TokenForm {
   scope: "read" | "write";
   /** O alcance "pessoas e conversas" (ADR 0062): independente de leitura/escrita e desligado por padrão. */
   people: boolean;
+  /** O alcance "administrar o projeto" (ADR 0072): só vale com escrita; desligado por padrão. */
+  projectAdmin: boolean;
 }
 
 /**
@@ -152,7 +154,7 @@ interface TokenForm {
  */
 export function useMcpTokenDraft() {
   const [created, setCreated] = useState<CreatedAccessToken | null>(null);
-  const [form, setFormState] = useState<TokenForm>({ projectId: "", name: "", days: 90, scope: "read", people: false });
+  const [form, setFormState] = useState<TokenForm>({ projectId: "", name: "", days: 90, scope: "read", people: false, projectAdmin: false });
   const setForm = useCallback((patch: Partial<TokenForm>) => setFormState((current) => ({ ...current, ...patch })), []);
   return { created, setCreated, form, setForm };
 }
@@ -323,6 +325,7 @@ function TokenList({ labelledBy, tokens, empty, onRevoke, busy }: { labelledBy: 
                 <h4>{token.name}</h4>
                 <span className="settings-badge mcp-token-scope">{t(token.scope === "write" ? "mcp.scope.write" : "mcp.scope.read")}</span>
                 {token.people === true && <span className="settings-badge mcp-token-scope mcp-token-people">{t("mcp.people.label")}</span>}
+                {token.projectAdmin === true && <span className="settings-badge mcp-token-scope mcp-token-admin">{t("mcp.projectAdmin.label")}</span>}
                 <span className={`mcp-token-status mcp-token-status-${status}`}>{t(`mcp.status.${status}`)}</span>
                 {"person" in token && <span className="mcp-token-person">{token.person.displayName}</span>}
               </div>
@@ -368,7 +371,7 @@ function CreateToken({ client, projects, projectsFailed, retryProjects, writeEna
   const { t } = useTranslation("settings");
   const describeError = useDescribeApiError();
   const create = useAction();
-  const { projectId, name, days, scope, people } = draft.form;
+  const { projectId, name, days, scope, people, projectAdmin } = draft.form;
   const setProjectId = (value: string) => draft.setForm({ projectId: value });
   const setName = (value: string) => draft.setForm({ name: value });
   const setDays = (value: Validity) => draft.setForm({ days: value });
@@ -380,7 +383,7 @@ function CreateToken({ client, projects, projectsFailed, retryProjects, writeEna
 
   const submit = async () => {
     if (!chosen || trimmed === "") return;
-    const result = await create.run(() => client.createAccessToken({ projectId: chosen.id, name: trimmed, expiresInDays: days, ...(scope === "write" ? { scope } : {}), ...(people && peopleEnabled ? { people: true } : {}) }));
+    const result = await create.run(() => client.createAccessToken({ projectId: chosen.id, name: trimmed, expiresInDays: days, ...(scope === "write" ? { scope } : {}), ...(people && peopleEnabled ? { people: true } : {}), ...(scope === "write" && projectAdmin ? { projectAdmin: true } : {}) }));
     if (result.ok) {
       setName("");
       onCreated(result.data);
@@ -388,6 +391,7 @@ function CreateToken({ client, projects, projectsFailed, retryProjects, writeEna
   };
   const errorText = (error: ApiError): string => {
     if (error.code === "access_token_limit") return t("mcp.errors.limit");
+    if (error.code === "project_admin_forbidden") return t("mcp.errors.projectAdminForbidden");
     if (error.kind === "not_found") return t("mcp.errors.projectGone");
     return describeError(error);
   };
@@ -452,6 +456,15 @@ function CreateToken({ client, projects, projectsFailed, retryProjects, writeEna
             <p className="settings-hint">{t(scope === "write" ? "mcp.scope.writeHint" : "mcp.scope.readHint")}</p>
             {scope === "write" && !writeEnabled && <p className="settings-hint mcp-write-off">{t("mcp.scope.writeOff")}</p>}
           </div>
+          {scope === "write" && (
+            <div className="mcp-field">
+              <label className="settings-option">
+                <input type="checkbox" checked={projectAdmin} onChange={(event) => draft.setForm({ projectAdmin: event.target.checked })} />
+                {t("mcp.projectAdmin.label")}
+              </label>
+              <p className="settings-hint mcp-write-off">{t("mcp.projectAdmin.hint")}</p>
+            </div>
+          )}
           <div className="mcp-field">
             <label className="settings-option">
               <input type="checkbox" checked={people && peopleEnabled} disabled={!peopleEnabled} onChange={(event) => draft.setForm({ people: event.target.checked })} />
