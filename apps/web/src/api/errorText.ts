@@ -27,15 +27,20 @@ const retryAfterOf = (error: ApiError): number => {
   return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60;
 };
 
+/** A ação que deu o erro, quando o mesmo código pede outra frase. */
+export type ApiErrorAction = "remove" | "earlyStart";
+
 /**
  * A mensagem de um erro da API no idioma de `t` (função pura, para testes e uso fora de componente; em componente, use
- * `useDescribeApiError`). `remove` diz que a ação foi remover: o mesmo código `ticket_has_children` pede outra frase.
+ * `useDescribeApiError`). `remove` diz que a ação foi remover: o mesmo código `ticket_has_children` pede outra frase. `earlyStart` diz
+ * que a ação foi marcar como adiantável (ADR 0073): o mesmo `ticket_finished` do impedimento pede outra frase.
  * Código desconhecido cai na mensagem do tipo.
  */
-export function describeApiError(translate: TFunction<any>, error: ApiError, action?: "remove"): string { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function describeApiError(translate: TFunction<any>, error: ApiError, action?: ApiErrorAction): string { // eslint-disable-line @typescript-eslint/no-explicit-any
   // Chaves com o namespace por extenso: serve a qualquer `t`, de qualquer namespace. O teste percorre todas.
   const t = translate as unknown as (key: string, options?: Record<string, string>) => string;
   if (action === "remove" && error.code === "ticket_has_children") return t("api:errors.removeTicketWithItems");
+  if (action === "earlyStart" && error.code === "ticket_finished") return t("api:errors.earlyStartTicketFinished");
   if (error.code === "unknown_ticket_keys") return t("api:errors.code.unknown_ticket_keys", { keys: (error.keys ?? []).join(", ") });
   if (error.code === "ticket_has_open_delivery_dependencies") return t("api:errors.code.ticket_has_open_delivery_dependencies", { keys: (error.keys ?? []).join(", ") });
   if (error.code === "ticket_started_early_has_open_dependencies") return t("api:errors.code.ticket_started_early_has_open_dependencies", { keys: (error.keys ?? []).join(", ") });
@@ -45,7 +50,7 @@ export function describeApiError(translate: TFunction<any>, error: ApiError, act
 }
 
 /** Para componentes: devolve `(error, action?) => texto`, que muda quando o idioma muda. */
-export function useDescribeApiError(): (error: ApiError, action?: "remove") => string {
+export function useDescribeApiError(): (error: ApiError, action?: ApiErrorAction) => string {
   const { t } = useTranslation("api");
-  return useCallback((error: ApiError, action?: "remove") => describeApiError(t, error, action), [t]);
+  return useCallback((error: ApiError, action?: ApiErrorAction) => describeApiError(t, error, action), [t]);
 }

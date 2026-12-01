@@ -100,6 +100,7 @@
       "unavailable": "A API está indisponível. Tente novamente em instantes."
     },
     "removeTicketWithItems": "Este ticket tem itens. Mova ou remova os itens antes de removê-lo.",
+    "earlyStartTicketFinished": "Ticket concluído ou cancelado não pode ser marcado como adiantável.",
     "settingsLink": "Abrir Configurações"
   }
 }

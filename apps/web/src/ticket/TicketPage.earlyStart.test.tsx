@@ -139,6 +139,16 @@ describe("linha Adiantável", () => {
     expect(await within(await row()).findByRole("alert")).toHaveTextContent("Só dá para marcar como adiantável");
   });
 
+  it("ticket finalizado: a recusa fala da marca, não de impedimento", async () => {
+    const { client } = setup();
+    Object.assign(client, { markTicketEarlyStart: vi.fn(async () => failed("conflict", "ticket_finished")) });
+    await startMarking();
+    await userEvent.click(within(await row()).getByRole("button", { name: "Marcar" }));
+    const alert = await within(await row()).findByRole("alert");
+    expect(alert).toHaveTextContent("não pode ser marcado como adiantável");
+    expect(alert).not.toHaveTextContent(/impedimento/);
+  });
+
   it("quem só lê vê a marca, sem tirar", async () => {
     setup({ earlyStart: byMcp, role: "reader" });
     const line = within(await row());

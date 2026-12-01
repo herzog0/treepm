@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ApiClient, DependencyNeed, IdeaStage, Person, TicketDetail, TicketStatus, TicketSummary, UpdateTicketBody } from "../api/client.js";
 import { useRecentPlaces } from "../assistant/RecentPlacesContext.js";
 import { useDescribeApiError } from "../api/errorText.js";
+import type { ApiErrorAction } from "../api/errorText.js";
 import { useStatusText } from "../map/nodeContent.js";
 import { StatusMark } from "../map/StatusMark.js";
 import { isBlocked } from "../map/ticketState.js";
@@ -24,9 +25,9 @@ import { useLocalToday } from "./clock.js";
 const STATUSES: readonly TicketStatus[] = ["todo", "in_progress", "in_review", "done", "cancelled"];
 
 type Action = ReturnType<typeof useAction>;
-const ActionError = ({ action }: { action: Action }) => {
+const ActionError = ({ action, kind }: { action: Action; kind?: ApiErrorAction }) => {
   const describeError = useDescribeApiError();
-  return action.error ? <p role="alert" className="ticket-error">{describeError(action.error)}</p> : null;
+  return action.error ? <p role="alert" className="ticket-error">{describeError(action.error, kind)}</p> : null;
 };
 
 /** Esc dentro da edição cancela só a edição: não chega à página, que fecharia. */
@@ -1009,7 +1010,7 @@ export function EarlyStartField({ client, detail, canEdit, marking, onDone, onSa
             {t("earlyStart.clear")}
           </button>
         )}
-        <ActionError action={action} />
+        <ActionError action={action} kind="earlyStart" />
       </div>
     );
   }
@@ -1027,7 +1028,7 @@ export function EarlyStartField({ client, detail, canEdit, marking, onDone, onSa
           {t("earlyStart.cancel")}
         </button>
       </div>
-      <ActionError action={action} />
+      <ActionError action={action} kind="earlyStart" />
     </div>
   );
 }
