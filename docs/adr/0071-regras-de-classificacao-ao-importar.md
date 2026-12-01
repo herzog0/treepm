@@ -44,7 +44,9 @@ A origem tinha três eixos de organização ao mesmo tempo: **escopo** (o épico
 ### 5. Situação, texto e identificadores
 
 - Situação só em folha. Pai criado na importação não recebe situação; ela é calculada (ADR 0068).
-- A descrição é copiada como está, com duas trocas: a marca de menção da origem (id interno e endereço) e o identificador solto da origem viram o código que o time usa para a história. Sem isso, um identificador com a mesma chave do projeto novo viraria menção a outro ticket.
+- **O número do ticket é o da origem** (correção de 2026-12-01, `TREEPM-616`). O número não muda depois de criado, então as issues são criadas primeiro, na ordem da origem e sem pai; os tickets que a importação inventa (pais e externos) vêm depois, com os números seguintes, e as issues são movidas para dentro deles. A importação confere cada número e para se algum sair diferente. Na primeira publicação os pais foram criados antes, e toda issue ficou com o número deslocado.
+- Com o número igual, o identificador da origem dentro da descrição continua valendo como menção ao mesmo ticket. Só a marca de menção da origem (id interno e endereço) é trocada pelo identificador.
+- **Atributo vai para o campo, não para a descrição** (pedido de Teodoro em 2026-12-01). O que a origem traz como atributo e tem campo aqui vai para o campo: agrupamento de escopo vira pai, bloqueio vira dependência, etiquetas viram etiquetas, entrega com data vira prazo (com mais de uma entrega, a mais tardia). O que não tem campo (estimativa, marcas de revisão, listas de referência) não é usado. A tabela de atributos sai inteira da descrição.
 - Autor e responsável da origem não são lidos nesta fase.
 
 ### 6. Conferir antes de criar
@@ -82,10 +84,8 @@ Só duas folhas de trabalho ficam livres, além dos externos. É o retrato fiel 
 ## Em aberto (viram tickets)
 
 - A importação do aplicativo seguir estas regras, com a pessoa aprovando o plano antes de criar (`TREEPM-606`).
-- Levar entrega para o prazo, e raia, tipo e estimativa para etiquetas ou campos (`TREEPM-608`). Ficaram só no texto da descrição.
 - Guardar em algum lugar a dependência redundante que não foi gravada e o par mútuo do texto.
 - Os tickets criados por fora não têm vínculo de origem: a sincronização pela tela nesse projeto os duplicaria.
-- Apagar projeto de verdade; hoje o produto só arquiva (`TREEPM-607`).
 
 ## Consequências
 
