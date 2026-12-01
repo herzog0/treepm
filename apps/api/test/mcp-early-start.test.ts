@@ -65,6 +65,14 @@ describe("mark_early_start e clear_early_start", () => {
     expect(cleared.text).toContain("person");
   });
 
+  it("uma pessoa marca por cima da marca do MCP: passa a ser dela, e o motivo da IA deixa de sair", async () => {
+    const token = await setup();
+    await h.tool(token, "PRIV", "mark_early_start", { key: "PRIV-4", reason: REASON });
+    expect((await h.call("PUT", `/api/tickets/${await idOf(4)}/early-start`, as("admin"), {})).status).toBe(200);
+    expect(await get(token, "PRIV-4")).toMatchObject({ place: "early", early_start: { by: "person", reason: null } });
+    expect(JSON.stringify(await get(token, "PRIV-4"))).not.toContain(REASON);
+  });
+
   it("o agente tira a marca que veio pelo MCP, sem veto; depois de uma pessoa tirar, marcar é recusado e a leitura mostra o veto", async () => {
     const token = await setup();
     await h.tool(token, "PRIV", "mark_early_start", { key: "PRIV-4", reason: REASON });
@@ -93,8 +101,11 @@ describe("leituras: listas e fila", () => {
     const token = await setup();
     await h.tool(token, "PRIV", "mark_early_start", { key: "PRIV-4", reason: REASON });
     const listed = (await h.tool(token, "PRIV", "list_tickets")).json?.["tickets"] as any[];
-    expect(listed.find((ticket) => ticket.key === "PRIV-4")).toMatchObject({ early_start: "mcp", early_start_vetoed: false });
-    expect(listed.find((ticket) => ticket.key === "PRIV-3")).toMatchObject({ early_start: null });
+    expect(listed.find((ticket) => ticket.key === "PRIV-4")).toMatchObject({ early_start: "mcp", early_start_vetoed: false, place: "early" });
+    expect(listed.find((ticket) => ticket.key === "PRIV-3")).toMatchObject({ early_start: null, place: "free" });
+    expect(listed.find((ticket) => ticket.key === "PRIV-1")).toMatchObject({ place: null });
+    const found = (await h.tool(token, "PRIV", "search_tickets", { query: "PRIV-4" })).json?.["tickets"] as any[];
+    expect(found.find((ticket) => ticket.key === "PRIV-4")).toMatchObject({ early_start: "mcp", place: "early" });
     const queue = (await h.tool(token, "PRIV", "get_work_queue")).json as any;
     expect(queue.tickets.map((ticket: any) => [ticket.key, ticket.place])).toEqual([
       ["PRIV-3", "free"],

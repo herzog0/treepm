@@ -120,6 +120,10 @@ const ticketSummaryOutput = z.strictObject({
   dueDate: z.string().nullable(),
   overdue: z.boolean(),
   labels: z.array(z.string()),
+  // ADR 0073: o resumo do ticket criado é o mesmo das listas (um ticket novo nunca é adiantável nem tem veto).
+  early_start: z.enum(["mcp", "person"]).nullable(),
+  early_start_vetoed: z.boolean(),
+  place: z.enum(["free", "early", "next", "waiting"]).nullable(),
 });
 export const createTicketOutput = z.strictObject({ key: z.string(), ticket: ticketSummaryOutput });
 export const setAgentWorkOutput = z.strictObject({ key: z.string(), agentWork: agentWorkOutput });

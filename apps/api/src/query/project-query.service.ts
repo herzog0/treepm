@@ -55,7 +55,7 @@ const SUMMARY_SELECT = { id: true, number: true, title: true, description: true,
 type IdeaMap = ReadonlyMap<string, QueryIdea>;
 /** O que cada resumo precisa além da própria linha: a situação de ideia, a prioridade que vale (ADR 0047) e as etiquetas (ADR 0065), por id. */
 /** A marca de adiantável de um ticket (ADR 0073): adiantável agora (com a origem) e o veto. Ausente = nenhum dos dois. */
-type EarlyFact = { early: "mcp" | "person" | null; vetoed: boolean };
+type EarlyFact = { place: QueuePlace | null; early: "mcp" | "person" | null; vetoed: boolean };
 type Annex = { ideas: IdeaMap; effective: ReadonlyMap<string, number>; labels: ReadonlyMap<string, LabelView[]>; early: ReadonlyMap<string, EarlyFact> };
 const RELATED_ORDER = { number: "asc" } as const;
 
@@ -91,25 +91,16 @@ export class ProjectQueryService {
   }
 
   /**
-   * A marca de adiantável (ADR 0073) dos tickets de `ids` que têm marca ou veto, numa consulta. "Adiantável agora" é a regra do lugar
-   * `early` (`QUEUE_PLACE_SQL`): aberto, sem filho que não é ideia, com dependência "para começar" aberta e com a marca; quem está numa
-   * ideia sai em `summary` (a ideia vem no anexo).
+   * O lugar na fila (ADR 0068) e a marca de adiantável (ADR 0073) dos tickets de `ids`. O lugar e a marca saem de `readBranchOf` numa consulta
+   * (`QUEUE_PLACE_SQL`, a mesma regra das outras leituras, conferida pelo `sql-oracle`): a marca só aparece com o lugar `early`. Quem está numa ideia sai em
+   * `summary` (a ideia vem no anexo).
    */
   private async earlyOf(tx: TenantClient, scope: TicketScope, ids: readonly string[]): Promise<Map<string, EarlyFact>> {
     const out = new Map<string, EarlyFact>();
     if (ids.length === 0) return out;
-    const rows = await tx.$queryRaw<{ id: string; via_mcp: boolean | null; early: boolean; vetoed: boolean }[]>`
-      select t.id, t.early_start_via_mcp as via_mcp, t.early_start_veto_at is not null as vetoed,
-             (t.early_start_at is not null and t.status not in ('done', 'cancelled')
-              and not exists (select 1 from tickets c where c.org_id = t.org_id and c.project_id = t.project_id and c.parent_id = t.id and c.idea_stage is null)
-              and exists (
-                select 1 from ticket_relations r join tickets d on d.org_id = r.org_id and d.id = r.to_ticket_id
-                where r.org_id = t.org_id and r.from_ticket_id = t.id and r.kind = 'depends_on' and r.need = 'start' and d.status not in ('done', 'cancelled')
-              )) as early
-      from tickets t
-      where t.org_id = ${scope.orgId} and t.project_id = ${scope.projectId}::uuid and t.id = any(${[...new Set(ids)]}::uuid[])
-        and (t.early_start_at is not null or t.early_start_veto_at is not null)`;
-    for (const row of rows) out.set(row.id, { early: row.early ? (row.via_mcp ? "mcp" : "person") : null, vetoed: row.vetoed });
+    for (const [id, branch] of await readBranchOf(tx, scope, ids)) {
+      out.set(id, { place: branch.place, early: branch.place === "early" ? branch.early.mark : null, vetoed: branch.early.vetoed });
+    }
     return out;
   }
 
@@ -219,11 +210,9 @@ export class ProjectQueryService {
     };
     const path = pathRows.map(summary);
 
-    const place = ideas.ideas.has(row.id) ? null : ((await readBranchOf(tx, scopeOf(project), [row.id])).get(row.id)?.place ?? null);
     return parseOutput(queryTicketSchema, {
       ...summary(row),
       blocked: isBlocked(row),
-      place,
       description: row.description,
       parent: path.at(-1) ?? null,
       path,
@@ -424,6 +413,8 @@ export class ProjectQueryService {
       effectivePriority: annex.effective.get(row.id) ?? row.priority ?? 0,
       dueDate: typeof row.dueDate === "string" ? row.dueDate : dueDateText(row.dueDate),
       labels: annex.labels.get(row.id) ?? [],
+      // Ideia não tem lugar na fila (ADR 0068).
+      place: annex.ideas.has(row.id) ? null : (annex.early.get(row.id)?.place ?? null),
       earlyStart: annex.ideas.has(row.id) ? null : (annex.early.get(row.id)?.early ?? null),
       earlyStartVetoed: annex.early.get(row.id)?.vetoed ?? false,
       id: row.id,

@@ -95,6 +95,9 @@ describe("search", () => {
       effectivePriority: 0,
       dueDate: null,
       labels: [],
+      earlyStart: null,
+      earlyStartVetoed: false,
+      place: "free",
     });
   });
 
@@ -512,7 +515,7 @@ describe("cost", () => {
     await grow(80);
     const large = await measure();
     expect(large).toEqual(small);
-    expect(small).toEqual([5, 14, 6, 7]); // ticket: +1, o lugar na fila do próprio ticket (ADR 0068), uma consulta fixa. +1 em cada: as etiquetas dos tickets da resposta (ADR 0065), uma consulta fixa no anexo. ticket: +2, os dois lados de `related` (ADR 0061). +1 em cada: a prioridade que vale (ADR 0047) é uma consulta a mais, fixa; a visão geral passou a contar por `group by` e a calcular o progresso dos tickets do topo no banco (TREEPM-251)
+    expect(small).toEqual([6, 14, 7, 8]); // +1 em search, list e overview: o lugar na fila e a marca de adiantável (ADR 0073) do anexo, por `readBranchOf`, uma consulta fixa; no ticket ela substitui a consulta do lugar. ticket: +1, o lugar na fila do próprio ticket (ADR 0068), uma consulta fixa. +1 em cada: as etiquetas dos tickets da resposta (ADR 0065), uma consulta fixa no anexo. ticket: +2, os dois lados de `related` (ADR 0061). +1 em cada: a prioridade que vale (ADR 0047) é uma consulta a mais, fixa; a visão geral passou a contar por `group by` e a calcular o progresso dos tickets do topo no banco (TREEPM-251)
   });
 });
 
