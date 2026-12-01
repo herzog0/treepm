@@ -2115,7 +2115,12 @@ export class LinearImportService {
       // a do Linear; o pai nunca (a situação dele sai dos filhos, e a opção não se aplica a ela).
       const trying = !derived && (run.overwrite || current === appliedStatus) && desired !== current;
       // Dependência "para entregar" aberta (ADR 0068, seção 3): o concluído espera, em desvio (a mesma regra de `updateTicket`).
-      const hasOpenDeliveries = trying && desired === "done" && (await tx.ticketRelation.count({ where: { fromTicketId: row.id, kind: "depends_on", need: "deliver", to: { status: { notIn: ["done", "cancelled"] } } } })) > 0;
+      // O adiantável (ADR 0073, seção 4) com espera "para começar" aberta entra na mesma regra: não conclui, e a marca fica.
+      const hasOpenDeliveries =
+        trying &&
+        desired === "done" &&
+        ((await tx.ticketRelation.count({ where: { fromTicketId: row.id, kind: "depends_on", need: "deliver", to: { status: { notIn: ["done", "cancelled"] } } } })) > 0 ||
+          (await tx.ticketRelation.count({ where: { fromTicketId: row.id, kind: "depends_on", need: "start", from: { earlyStartAt: { not: null } }, to: { status: { notIn: ["done", "cancelled"] } } } })) > 0);
       // `previousSource: desired`: se o Linear mudou a situação nesta rodada quem sabe é a marca da fase `issues` (o retrato de origem já avançou).
       const statusInput = { desired, previousSource: desired, current, applied: appliedStatus, insideIdea: trying ? await insideIdea() : false, derived, hasOpenDeliveries };
       const decision = run.overwrite ? decideLinearStatusOverwrite(statusInput) : { ...decideLinearStatus(statusInput), overwritten: false };
