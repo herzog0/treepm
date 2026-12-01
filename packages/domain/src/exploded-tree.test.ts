@@ -95,6 +95,13 @@ describe("explodedTree", () => {
     expect(places).toEqual({ pronto: null, a: "free", b: "next", c: "waiting", historia: "free" });
   });
 
+  it("o nó com espera e com a marca de adiantável (ADR 0073) fica adiantável; quem depende dele continua esperando", () => {
+    const tickets = [t("a"), t("b", null, { earlyStart: true }), t("c")];
+    const edges = [start("b", "a"), start("c", "b")];
+    const places = Object.fromEntries(explodedTree(tickets, edges, null).nodes.map((node) => [node.id, node.place]));
+    expect(places).toEqual({ a: "free", b: "early", c: "waiting" });
+  });
+
   it("diz o tamanho da grade: colunas e linhas", () => {
     const tree = explodedTree([t("a"), t("b"), t("c")], [start("b", "a"), start("c", "a")], null);
     expect([tree.columns, tree.rows]).toEqual([2, 2]);

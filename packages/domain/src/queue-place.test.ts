@@ -66,3 +66,32 @@ describe("queuePlaces: quem não tem lugar", () => {
     expect(places([t("p"), t("i", "todo", "p", "new"), t("j", "todo", "i")], [])).toEqual({ p: "free" });
   });
 });
+
+// ADR 0073, seção 5: adiantável é o ticket com espera e com a marca; o "próximo" não conta alvo adiantável como livre.
+describe("queuePlaces: adiantável", () => {
+  const early = (id: string, status: TicketStatus = "todo"): TicketNode => ({ ...t(id, status), earlyStart: true });
+
+  it("com espera aberta e a marca: adiantável, mesmo que a espera seja de um ticket livre", () => {
+    expect(places([early("a"), t("b")], [start("a", "b")])).toEqual({ a: "early", b: "free" });
+    expect(places([early("a"), t("b"), t("c")], [start("a", "b"), start("b", "c")])).toEqual({ a: "early", b: "next", c: "free" });
+  });
+
+  it("sem espera aberta a marca não aparece: livre", () => {
+    expect(places([early("a"), t("b", "done")], [start("a", "b")])).toEqual({ a: "free" });
+    expect(places([early("a")], [])).toEqual({ a: "free" });
+  });
+
+  it("espera só para entregar não é espera: livre", () => {
+    expect(places([early("a"), t("b")], [deliver("a", "b")])).toEqual({ a: "free", b: "free" });
+  });
+
+  it("alvo adiantável não conta como livre para o próximo: quem depende dele fica esperando", () => {
+    expect(places([t("x"), early("a"), t("b")], [start("x", "a"), start("a", "b")])).toEqual({ x: "waiting", a: "early", b: "free" });
+  });
+
+  it("ticket com a marca mas sem lugar (com filho, finalizado) continua sem lugar", () => {
+    const parent = { ...t("p"), earlyStart: true };
+    expect(places([parent, t("k", "todo", "p"), t("b")], [start("p", "b")])).toEqual({ k: "free", b: "free" });
+    expect(places([early("a", "done"), t("b")], [start("a", "b")])).toEqual({ b: "free" });
+  });
+});

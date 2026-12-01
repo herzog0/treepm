@@ -15,7 +15,7 @@ export interface ExplodedNode {
   readonly outside: boolean;
   /** Quantos tickets estão dobrados dentro do nó (todos os descendentes que não são ideia); 0 num ticket sem filhos. */
   readonly inside: number;
-  /** O lugar na fila do nó no grafo dos nós: livre, próximo ou esperando; `null` para concluído ou cancelado. */
+  /** O lugar na fila do nó no grafo dos nós: livre, adiantável (ADR 0073), próximo ou esperando; `null` para concluído ou cancelado. */
   readonly place: QueuePlace | null;
 }
 
@@ -136,7 +136,10 @@ export function explodedTree(tickets: readonly OrderNode[], dependencies: readon
   const placeOf = (id: string): QueuePlace | null => {
     if (!open(id)) return null;
     const waiting = openTargets(id);
-    return waiting.length === 0 ? "free" : waiting.every(isFree) ? "next" : "waiting";
+    if (waiting.length === 0) return "free";
+    // Adiantável (ADR 0073): a marca só existe num ticket sem filhos; o nó é o próprio ticket.
+    if (byId.get(id)?.earlyStart === true) return "early";
+    return waiting.every(isFree) ? "next" : "waiting";
   };
 
   const insideIds = [...focus.inside.keys()];

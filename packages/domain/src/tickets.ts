@@ -13,6 +13,11 @@ export interface TicketNode {
   readonly parentId: string | null;
   readonly status: TicketStatus;
   readonly ideaStage?: IdeaStage | null;
+  /**
+   * Marca de adiantável (ADR 0073): alguém disse que dá para começar antes das esperas e ligar depois. Só pesa no lugar na fila de quem
+   * tem espera aberta; ausente = sem marca.
+   */
+  readonly earlyStart?: boolean;
 }
 
 /** Finalizado (ADR 0034): concluído ou cancelado. Os outros três valores são "aberto". */
