@@ -148,6 +148,17 @@ describe("quando a marca cai sozinha", () => {
     expect(event.payload).toMatchObject({ key: "PRIV-2", automatic: true, cause: "child" });
   });
 
+  it("aceitar uma ideia dentro do adiantável limpa a marca (a ideia aceita vira filho)", async () => {
+    const { a } = await waiting();
+    const idea = await add({ parentId: a.id, idea: true });
+    await mark(a.id);
+    expect((await detail(a.id)).place).toBe("early");
+    const accepted = await h.call("POST", `/api/tickets/${idea.id}/idea/accept`, as("admin"));
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    expect((await column(a.id)).early_start_at).toBeNull();
+    expect((await events("ticket.early_start_cleared")).map((event) => event.payload)).toEqual([expect.objectContaining({ automatic: true, cause: "child" })]);
+  });
+
   it("ganhar um filho por mudança de pai também limpa", async () => {
     const { a } = await waiting();
     const loose = await add();
@@ -228,6 +239,7 @@ describe("recusas", () => {
     expect((await mark(a.id, {}, "contributor")).status).toBe(200);
     expect((await clear(a.id, "contributor")).status).toBe(200);
     expect((await mark(a.id, {}, "plain")).status).toBe(404);
+    expect((await clear(a.id, "plain")).status).toBe(404);
   });
 
   it("projeto arquivado: 409 project_archived", async () => {
@@ -236,5 +248,15 @@ describe("recusas", () => {
     const res = await mark(a.id);
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe("project_archived");
+  });
+
+  it("projeto arquivado: tirar a marca também é 409 project_archived, e a marca fica", async () => {
+    const { a } = await waiting();
+    await mark(a.id);
+    await h.pool.query("update projects set archived_at = now() where id = $1", [P()]);
+    const res = await clear(a.id);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("project_archived");
+    expect((await column(a.id)).early_start_at).not.toBeNull();
   });
 });

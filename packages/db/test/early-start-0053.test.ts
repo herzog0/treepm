@@ -88,7 +88,8 @@ describe("marca de adiantável no ticket (migration 0053)", () => {
 
   it("as pessoas são da mesma organização (chaves estrangeiras)", async () => {
     const id = await ticket();
-    const stranger = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0000";
+    // Uma pessoa que existe, mas em OUTRA organização: a chave é (organização, pessoa).
+    const stranger = (await seedOrg(owner, "org_EARLY_OTHER")).person;
     await expect(mark(id, stranger, AT, false, null)).rejects.toThrow(/early_start_person_id_fkey/);
     await expect(veto(id, stranger, AT)).rejects.toThrow(/early_start_veto_person_id_fkey/);
   });
