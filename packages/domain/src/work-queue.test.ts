@@ -184,6 +184,19 @@ describe("emptyQueueReason", () => {
   });
 });
 
+// ADR 0073: o adiantável não está esperando; quando ele é de outra pessoa ou está bloqueado, o motivo não é "tudo esperando".
+describe("emptyQueueReason: adiantáveis", () => {
+  const early = { place: "early" as const };
+  it("adiantáveis todos de outra pessoa: é de outra pessoa, não esperando", () => {
+    const tickets = withPlaces([t(1, null, { ...early, assigneeIds: [OTHER] }), t(2, null, { ...early, assigneeIds: [OTHER] }), t(3, null, { status: "in_progress" })], [start(1, 3), start(2, 3)]);
+    expect(emptyQueueReason(tickets, ME, {})).toBe("all_others");
+  });
+  it("adiantável bloqueado: nenhum motivo único", () => {
+    const tickets = withPlaces([t(1, null, { ...early, blocked: true }), t(2, null, { status: "in_progress" })], [start(1, 2)]);
+    expect(emptyQueueReason(tickets, ME, {})).toBe("none");
+  });
+});
+
 // ADR 0073, seção 5: os adiantáveis entram depois dos livres, na mesma ordem entre eles.
 describe("workQueue: adiantáveis", () => {
   const early = { place: "early" as const };

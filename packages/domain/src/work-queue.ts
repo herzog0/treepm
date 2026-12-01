@@ -110,7 +110,8 @@ export function emptyQueueReason(tickets: readonly WorkTicket[], me: string, sco
   if (workQueue(tickets, me, scope).length > 0) return null;
   const candidates = ticketsInScope(tickets, scope).filter(isCandidate);
   if (candidates.length === 0) return "none";
-  if (candidates.every((ticket) => ticket.place !== "free")) return "all_waiting";
+  // O adiantável (ADR 0073) não está esperando: só conta como espera quem não está livre nem adiantável.
+  if (candidates.every((ticket) => ticket.place !== "free" && ticket.place !== "early")) return "all_waiting";
   if (candidates.every((ticket) => isOfOthersOnly(ticket, me))) return "all_others";
   return "none";
 }
