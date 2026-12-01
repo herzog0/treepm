@@ -55,6 +55,18 @@ describe("ExplodedTree", () => {
     expect(card(/Pagamento/)).toHaveAttribute("data-tone", "waiting");
   });
 
+  it("o adiantável (ADR 0073): tom próprio na cor do livre, o nome diz Adiantável, ✦ quando veio pelo MCP; não entra no 'pegue agora'", () => {
+    const marked = tickets.map((ticket) => (ticket.title === "Pagamento" ? { ...ticket, place: "early" as const, earlyStartViaMcp: true } : ticket));
+    setup({ tickets: marked });
+    const pagamento = card(/Pagamento/);
+    expect(pagamento).toHaveAttribute("data-tone", "early");
+    expect(pagamento).toHaveAccessibleName(/Adiantável/);
+    expect(pagamento.querySelector(".exploded-card-ai")).toHaveTextContent("✦");
+    const key = marked.find((ticket) => ticket.title === "Pagamento")!.key;
+    expect(screen.getByText(/Pegue agora/).textContent).not.toMatch(new RegExp(`${key}(?!\\d)`));
+    expect(card(/Carrinho/).querySelector(".exploded-card-ai")).toBeNull();
+  });
+
   it("a manchete diz o que pegar agora e o que abre em seguida, pelas chaves", () => {
     setup();
     expect(screen.getByText("Pegue agora: LOJA-2, LOJA-7 · Abre em seguida: LOJA-3, LOJA-4")).toBeInTheDocument();

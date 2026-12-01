@@ -38,6 +38,15 @@ export const querySummarySchema = z.strictObject({
    * provedor de IA (o assistente só repassa os campos de `brief`) e o MCP escolhe campo a campo (nada de espalhar este resumo).
    */
   labels: z.array(z.strictObject({ id: z.string(), name: z.string(), color: labelColorSchema })),
+  /**
+   * A marca de adiantável (ADR 0073), só como fato: `mcp` ou `person` (quem marcou: um agente pelo MCP ou uma pessoa) quando o ticket é
+   * adiantável agora (lugar `early`); nulo nos outros. O motivo não sai por aqui.
+   */
+  earlyStart: z.enum(["mcp", "person"]).nullable(),
+  /** Lugar na fila (ADR 0068, seção 4; ADR 0073); nulo para finalizado, ticket com filhos ou ideia. */
+  place: queuePlaceSchema.nullable(),
+  /** Uma pessoa tirou a marca de adiantável (ADR 0073, seção 3): a IA não marca de novo. */
+  earlyStartVetoed: z.boolean(),
 });
 export type QueryTicketSummary = z.infer<typeof querySummarySchema>;
 
@@ -60,8 +69,6 @@ export const queryTicketSchema = querySummarySchema.extend({
    * (esta leitura serve ao MCP e ao assistente; ele fica fora do que vai à IA até o `TREEPM-580`).
    */
   blocked: z.boolean(),
-  /** Lugar na fila (ADR 0068, seção 4); nulo para finalizado, ticket com filhos ou ideia. */
-  place: queuePlaceSchema.nullable(),
   /** O pai direto, igual ao último item de `path`; `null` no topo. */
   parent: querySummarySchema.nullable(),
   /** Do topo até o pai, sem o próprio ticket. Vazio no topo. */

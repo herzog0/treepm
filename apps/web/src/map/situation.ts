@@ -51,11 +51,12 @@ export type Situation = (typeof PRECEDENCE)[number];
 /**
  * A situação que pinta o ticket: bloqueado quando o resumo traz `blocked` e o ticket não está concluído nem cancelado
  * (ADR 0051); um ticket "a fazer" com lugar na fila (sem filhos, fora de ideia; ADR 0068) usa o lugar: livre, próximo ou
- * esperando (ADR 0069); senão, a situação gravada.
+ * esperando (ADR 0069), e o adiantável usa o livre (ADR 0073); senão, a situação gravada.
  */
 export function effectiveSituation(ticket: Pick<TicketSummary, "status" | "blocked" | "place">): Situation | "cancelled" {
   if (ticket.blocked === true && ticket.status !== "done" && ticket.status !== "cancelled") return "blocked";
-  if (ticket.status === "todo" && ticket.place != null) return ticket.place;
+  // O adiantável (ADR 0073) tem a cor do livre; o contorno próprio vem à parte (`MapNode.earlyStart`).
+  if (ticket.status === "todo" && ticket.place != null) return ticket.place === "early" ? "free" : ticket.place;
   return ticket.status === "cancelled" ? "cancelled" : ticket.status;
 }
 

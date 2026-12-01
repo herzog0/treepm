@@ -11,6 +11,7 @@
   "legend": {
     "title": "Situaciones",
     "hint": "La rama muestra la situación más preocupante que hay debajo.",
+    "early": "Contorno doble: adelantable (✦ marcado por el MCP)",
     "parentCounts": "Padre: tickets · listos · libres",
     "waitsFor": "Flecha que llega: lo que espera",
     "unlocks": "Flecha que sale: lo que libera",
@@ -49,6 +50,7 @@
   "status": {
     "blocked": "Bloqueado",
     "free": "Libre",
+    "early": "Adelantable",
     "next": "Siguiente",
     "waiting": "En espera",
     "todo": "Por hacer",
@@ -115,6 +117,9 @@
     "free_other": "{{count}} libres"
   },
   "enabler": "Abre a sus hermanos",
+  "earlyStart": {
+    "viaMcp": "Marcado como adelantable por el MCP"
+  },
   "exploded": {
     "switch": "Vista del proyecto",
     "map": "Mapa",

@@ -66,6 +66,9 @@ export async function loadPerfWorld(pool: pg.Pool, n = 400): Promise<PerfWorld> 
  * A ADR 0068 mudou `blocked` (agora é o impedimento marcado, e nenhum ticket deste projeto tem um) e trouxe `place` (lugar na fila),
  * `impediment` (detalhe) e `need` (tipo de cada dependência; o gerador só cria "para começar"). Confere os valores e tira os quatro
  * campos; do lado da referência, `expectGolden` tira o `blocked` antigo (que vinha da dependência aberta).
+ *
+ * A ADR 0073 (adiantável) trouxe a marca e o veto: nenhum ticket deste projeto tem marca nem veto. Confere os valores vazios e tira os
+ * campos (`earlyStart`, `earlyStartVeto`, `earlyStartViaMcp`, `earlyStartVetoed` e, no MCP, `early_start` e `early_start_vetoed`).
  */
 export function withoutDueDate(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutDueDate);
@@ -75,7 +78,11 @@ export function withoutDueDate(value: unknown): unknown {
     expect(value, "labels sem etiqueta").not.toMatch(/"labels":(?!\[\][,}])/);
     expect(value, "blocked sem impedimento").not.toMatch(/"blocked":(?!false[,}])/);
     expect(value, "need só para começar").not.toMatch(/"need":(?!"start"[,}])/);
+    expect(value, "sem marca de adiantável").not.toMatch(/"early_start":(?!null[,}])/);
+    expect(value, "sem veto de adiantável").not.toMatch(/"early_start_vetoed":(?!false[,}])/);
     return value
+      .replace(/,"early_start":null(?=[,}])/g, "")
+      .replace(/,"early_start_vetoed":false(?=[,}])/g, "")
       .replace(/,"dueDate":null(?=[,}])/g, "")
       .replace(/,"overdue":false(?=[,}])/g, "")
       .replace(/,"labels":\[\](?=[,}])/g, "")
@@ -95,6 +102,8 @@ export function withoutDueDate(value: unknown): unknown {
     else if (key === "impediment") expect(inner, "sem impedimento").toBeNull();
     else if (key === "need") expect(inner, "need só para começar").toBe("start");
     else if (key === "place") expect([null, "free", "next", "waiting"], "place").toContain(inner);
+    else if (key === "earlyStart" || key === "earlyStartVeto" || key === "early_start") expect(inner, "sem marca de adiantável").toBeNull();
+    else if (key === "earlyStartViaMcp" || key === "earlyStartVetoed" || key === "early_start_vetoed") expect(inner, "sem marca de adiantável").toBe(false);
     else out[key] = withoutDueDate(inner);
   }
   return out;

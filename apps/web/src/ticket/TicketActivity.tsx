@@ -288,6 +288,11 @@ function Sentence({ entry, onOpenTicket }: { entry: ActivityEntry; onOpenTicket:
       return render("impedimentMarked");
     case "impediment_cleared":
       return render("impedimentCleared");
+    case "early_start_marked":
+      return render("earlyStartMarked");
+    case "early_start_cleared":
+      // Tirada por alguém (ADR 0073): a frase com ou sem pessoa; as quedas sozinhas dizem a causa.
+      return render("earlyStartCleared", { context: entry.cause === "removed" ? undefined : entry.cause });
     case "related_removed":
       return render("relatedRemoved", { values: { ticket: ticketText(entry.ticket) }, components: { ticket: ref(entry.ticket) } });
     case "summary_updated":

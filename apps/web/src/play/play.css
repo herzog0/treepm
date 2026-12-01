@@ -25,6 +25,8 @@
 .play-name { overflow: hidden; font-weight: 600; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
 .play-sub { display: flex; gap: 8px; min-width: 0; color: var(--tp-text-3); font-size: 12px; }
 .play-person { flex: none; color: var(--tp-accent-soft); white-space: nowrap; }
+/* O grupo dos adiantáveis em "Próximos para trabalhar" (ADR 0073): na cor do livre, antes do alcance. */
+.play-group { flex: none; color: var(--tp-free); font-weight: 600; white-space: nowrap; }
 .play-scope, .play-missing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .play-missing { color: var(--tp-danger-text); }
 .play-position { flex: none; color: var(--tp-text-2); font: 400 12px/1.3 var(--tp-font-mono); white-space: nowrap; }

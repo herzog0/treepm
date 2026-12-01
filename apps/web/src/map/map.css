@@ -176,6 +176,9 @@
 .org-map .map-legend-swatch { flex: none; width: 12px; height: 12px; border-radius: 2px; }
 .org-map .map-legend-body p + p { margin-top: 6px; }
 .org-map .map-legend-arrow { display: flex; align-items: center; gap: 8px; }
+/* O adiantável (ADR 0073): a amostra do livre com o quadro de dentro, como no card. */
+.org-map .map-legend-early { display: flex; align-items: center; gap: 8px; }
+.org-map .map-legend-early .map-legend-swatch { box-shadow: inset 0 0 0 2px var(--tp-free), inset 0 0 0 3px color-mix(in srgb, var(--tp-bg) 70%, transparent); }
 .org-map .map-legend-arrow svg { flex: none; stroke-width: 2; }
 .org-map .map-legend-arrow[data-arrow="waitsFor"] svg { stroke: var(--tp-arrow-waits); }
 .org-map .map-legend-arrow[data-arrow="unlocks"] svg { stroke: var(--tp-arrow-unlocks); }

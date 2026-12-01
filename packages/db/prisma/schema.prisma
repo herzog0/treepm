@@ -116,6 +116,8 @@ model Person {
   createdTickets         Ticket[]                   @relation("TicketCreatedBy")
   ticketsAgentWork       Ticket[]                   @relation("TicketAgentWorkPerson")
   ticketsImpeded         Ticket[]                   @relation("TicketImpedimentPerson")
+  ticketsEarlyStarted    Ticket[]                   @relation("TicketEarlyStartPerson")
+  ticketsEarlyVetoed     Ticket[]                   @relation("TicketEarlyStartVetoPerson")
   ticketAssignees        TicketAssignee[]
   activityEvents         ActivityEvent[]
   ticketConversations    TicketConversation[]
@@ -279,6 +281,14 @@ model Ticket {
   impedimentReason   String?   @map("impediment_reason")
   impedimentPersonId String?   @map("impediment_person_id") @db.Uuid
   impedimentAt       DateTime? @map("impediment_at") @db.Timestamptz(3)
+  /// Marca de adiantável (ADR 0073): quem, quando e a origem andam juntos (check); o motivo é opcional, mas obrigatório pelo MCP. Adiantável é o ticket aberto, sem filhos, com espera e com a marca.
+  earlyStartPersonId     String?   @map("early_start_person_id") @db.Uuid
+  earlyStartAt           DateTime? @map("early_start_at") @db.Timestamptz(3)
+  earlyStartViaMcp       Boolean?  @map("early_start_via_mcp")
+  earlyStartReason       String?   @map("early_start_reason")
+  /// Veto (ADR 0073): uma pessoa tirou a marca; a IA não marca de novo. Não convive com a marca (check).
+  earlyStartVetoPersonId String?   @map("early_start_veto_person_id") @db.Uuid
+  earlyStartVetoAt       DateTime? @map("early_start_veto_at") @db.Timestamptz(3)
   createdByPersonId  String    @map("created_by_person_id") @db.Uuid
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -290,6 +300,8 @@ model Ticket {
   createdBy            Person               @relation("TicketCreatedBy", fields: [orgId, createdByPersonId], references: [orgId, id])
   agentWorkPerson      Person?              @relation("TicketAgentWorkPerson", fields: [orgId, agentWorkPersonId], references: [orgId, id])
   impedimentPerson     Person?              @relation("TicketImpedimentPerson", fields: [orgId, impedimentPersonId], references: [orgId, id])
+  earlyStartPerson     Person?              @relation("TicketEarlyStartPerson", fields: [orgId, earlyStartPersonId], references: [orgId, id])
+  earlyStartVetoPerson Person?              @relation("TicketEarlyStartVetoPerson", fields: [orgId, earlyStartVetoPersonId], references: [orgId, id])
   assignees            TicketAssignee[]
   conversationsCreated TicketConversation[]
   branchSummaries      BranchSummary[]

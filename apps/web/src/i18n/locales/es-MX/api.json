@@ -86,7 +86,9 @@
       "label_name_invalid": "El nombre de la etiqueta no puede quedar vacío ni ser demasiado largo.",
       "label_not_found": "Esa etiqueta ya no existe. La lista se actualizó.",
       "ticket_has_open_delivery_dependencies": "Este ticket solo se puede terminar cuando {{keys}} esté terminado.",
-      "ticket_finished": "Un ticket terminado o cancelado no recibe impedimento."
+      "ticket_finished": "Un ticket terminado o cancelado no recibe impedimento.",
+      "ticket_started_early_has_open_dependencies": "Este ticket se adelantó y solo se puede terminar cuando {{keys}} esté terminado.",
+      "early_start_not_waiting": "Solo se puede marcar como adelantable un ticket que espera a otro para empezar."
     },
     "kind": {
       "unauthenticated": "Tu sesión expiró. Vuelve a iniciar sesión.",
@@ -98,6 +100,7 @@
       "unavailable": "La API no está disponible. Inténtalo de nuevo en unos instantes."
     },
     "removeTicketWithItems": "Este ticket tiene elementos. Mueve o elimina los elementos antes de eliminarlo.",
+    "earlyStartTicketFinished": "Un ticket terminado o cancelado no se puede marcar como adelantable.",
     "settingsLink": "Abrir Configuración"
   }
 }

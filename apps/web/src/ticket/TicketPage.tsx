@@ -23,7 +23,7 @@ import { ItemsSummary } from "./ItemsSummary.js";
 import { CommentPeopleProvider } from "./commentPeople.js";
 import { TicketActivity } from "./TicketActivity.js";
 import { peopleWhoSee } from "../chat/directory.js";
-import { DependsOnField, DerivedStatus, DescriptionField, FromLinearBadge, ImpedimentField, RelatedField, IdeaField, InsideIdeaValue, ParentField, DueDateField, PeopleField, PriorityField, StatusField, StatusValue, TitleField } from "./fields.js";
+import { DependsOnField, DerivedStatus, DescriptionField, EarlyStartField, FromLinearBadge, ImpedimentField, RelatedField, IdeaField, InsideIdeaValue, ParentField, DueDateField, PeopleField, PriorityField, StatusField, StatusValue, TitleField } from "./fields.js";
 import { ActionsMenu } from "./menu.js";
 import { LabelsField } from "./LabelsField.js";
 import { ancestorsOf } from "./tree.js";
@@ -93,6 +93,8 @@ interface HeaderActions {
   makeIdea?: { busy: boolean; error: string | null; onClick: () => void };
   /** Só para quem edita um ticket comum aberto sem impedimento (ADR 0068): abre a linha "Impedimento" pedindo o motivo. */
   markImpediment?: { onClick: () => void };
+  /** Só para quem edita um ticket sem a marca que espera outro (próximo ou esperando; ADR 0073): abre a linha "Adiantável". */
+  markEarlyStart?: { onClick: () => void };
 }
 
 type CopyState = "idle" | "copied" | "failed";
@@ -167,7 +169,7 @@ function Header({ projectKey, keyText, path, onClose, actions }: { projectKey: s
             <button type="button" className="ticket-icon-button" aria-label={t("header.copyLink")} onClick={() => void copyLink(actions.ticketId)}>
               <Icon><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.8.8" /><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.8-.8" /></Icon>
             </button>
-            {(actions.remove || actions.makeIdea || actions.markImpediment) && (
+            {(actions.remove || actions.makeIdea || actions.markImpediment || actions.markEarlyStart) && (
               <ActionsMenu label={t("header.more")} trigger={<Icon fill><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></Icon>}>
                 {(close) => (
                   <>
@@ -192,6 +194,17 @@ function Header({ projectKey, keyText, path, onClose, actions }: { projectKey: s
                         }}
                       >
                         {t("impediment.mark")}
+                      </button>
+                    )}
+                    {actions.markEarlyStart && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          close();
+                          actions.markEarlyStart!.onClick();
+                        }}
+                      >
+                        {t("earlyStart.mark")}
                       </button>
                     )}
                     {actions.remove && (
@@ -392,6 +405,8 @@ function ReadyTicket({ client, me, projects, detail, list, people, teams, reload
   const ideaMaking = useAction();
   // O ticket em que a pessoa está marcando um impedimento (ADR 0068); trocar de ticket fecha a marcação.
   const [markingFor, setMarkingFor] = useState<string | null>(null);
+  // O ticket em que a pessoa está marcando como adiantável (ADR 0073); trocar de ticket fecha a marcação.
+  const [earlyMarkingFor, setEarlyMarkingFor] = useState<string | null>(null);
   const agentEnding = useAction();
   // Cada alteração feita nesta página pede a atividade de novo (ADR 0040).
   const [activityVersion, setActivityVersion] = useState(0);
@@ -460,6 +475,13 @@ function ReadyTicket({ client, me, projects, detail, list, people, teams, reload
   const markingImpediment = markingFor === detail.id && impediment === null;
   const canMarkImpediment = canEdit && idea === null && impediment === null && detail.status !== "done" && detail.status !== "cancelled";
 
+  // Adiantável (ADR 0073): marcar fica no menu "Mais ações", só para quem espera outro (próximo ou esperando); a linha aparece com a
+  // marca, com o veto (só num ticket que ainda tem lugar na fila), ou enquanto a pessoa marca.
+  const earlyStart = detail.earlyStart ?? null;
+  const earlyStartVeto = detail.earlyStartVeto ?? null;
+  const markingEarlyStart = earlyMarkingFor === detail.id && earlyStart === null;
+  const canMarkEarlyStart = canEdit && idea === null && earlyStart === null && (detail.place === "next" || detail.place === "waiting");
+
   const remove = async () => {
     const result = await removal.run(() => client.removeTicket(detail.id));
     if (!result.ok) return;
@@ -495,6 +517,7 @@ function ReadyTicket({ client, me, projects, detail, list, people, teams, reload
           linear: linearAction(detail),
           makeIdea: canEdit && idea === null ? { busy: ideaMaking.busy, error: makeIdeaError, onClick: () => void makeIdea() } : undefined,
           markImpediment: canMarkImpediment ? { onClick: () => setMarkingFor(detail.id) } : undefined,
+          markEarlyStart: canMarkEarlyStart ? { onClick: () => setEarlyMarkingFor(detail.id) } : undefined,
         }}
       />
       <div className="ticket-body">
@@ -530,6 +553,15 @@ function ReadyTicket({ client, me, projects, detail, list, people, teams, reload
                 <dt>{t("fields.impediment")}</dt>
                 <dd>
                   <ImpedimentField key={detail.id} client={client} detail={detail} canEdit={canEdit} onDone={() => setMarkingFor(null)} onSaved={refresh} />
+                </dd>
+              </div>
+            )}
+            {/* Adiantável (ADR 0073): aparece com a marca, com o veto, ou enquanto a pessoa marca. */}
+            {(earlyStart !== null || (earlyStartVeto !== null && detail.place != null) || markingEarlyStart) && (
+              <div className="ticket-row">
+                <dt>{t("fields.earlyStart")}</dt>
+                <dd>
+                  <EarlyStartField key={detail.id} client={client} detail={detail} canEdit={canEdit} marking={markingEarlyStart} onDone={() => setEarlyMarkingFor(null)} onSaved={refresh} />
                 </dd>
               </div>
             )}

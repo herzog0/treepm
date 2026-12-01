@@ -15,7 +15,7 @@ import { AgentWorkService } from "./agent-work.service.js";
 import { ideaRootOfTicket } from "./idea-root.js";
 import { MAX_TREE_DEPTH, scopeOf } from "./ticket-scope.js";
 import { dependencyNeedSchema, ideaStageSchema, ticketDetailSchema, ticketStatusSchema } from "./tickets.schema.js";
-import type { AgentWork, EffectivePriorityView, ExternalSourceView, ImpedimentView, TicketDetail, TicketIdea, TicketPage, TicketSummary, updateTicketSchema } from "./tickets.schema.js";
+import type { AgentWork, EarlyStartVetoView, EarlyStartView, EffectivePriorityView, ExternalSourceView, ImpedimentView, TicketDetail, TicketIdea, TicketPage, TicketSummary, updateTicketSchema } from "./tickets.schema.js";
 import { readContributions } from "./ticket-contributions.read.js";
 import { readBranchOf } from "./ticket-reads.js";
 import { ticketLabelsOf } from "./labels.service.js";
@@ -64,6 +64,10 @@ export type TicketRow = {
   blocked?: boolean;
   /** Lugar na fila (ADR 0068, seção 4), lido por `readSummaryRows` ou `readBranchOf`; ausente = nulo (quem monta a linha sem ler as dependências). */
   place?: QueuePlace | null;
+  /** A marca de adiantável veio pelo MCP (ADR 0073); só aparece no resumo com o lugar `early`. Ausente = não. */
+  earlyStartViaMcp?: boolean | null;
+  /** Uma pessoa tirou a marca de adiantável (ADR 0073); só a fila do MCP lê. Ausente = não. */
+  earlyStartVetoed?: boolean;
   /** Etiquetas (ADR 0065), já na ordem de saída; ausente = nenhuma (o ticket recém-criado ou importado nasce sem etiqueta). */
   labels?: LabelView[];
 };
@@ -146,6 +150,8 @@ export function toSummary(project: Pick<ProjectRow, "key">, row: TicketRow, prog
     blocked: row.blocked ?? false,
     // Ideia (raiz ou dentro) não tem lugar na fila (ADR 0068, seção 4); o SQL (`QUEUE_PLACE_SQL`) já a tira, e aqui fica a mesma regra.
     place: idea === null ? (row.place ?? null) : null,
+    // A origem da marca (ADR 0073) só sai com o lugar adiantável: a marca que sobrou num ticket livre não aparece.
+    earlyStartViaMcp: idea === null && row.place === "early" && row.earlyStartViaMcp === true,
     labels: row.labels ?? [],
   };
 }
@@ -173,6 +179,7 @@ export function toDetail(project: Pick<ProjectRow, "key">, row: TicketDetailRow,
   externalSource: ExternalSourceView | null = null,
   related: readonly LinkRow[] = [],
   impediment: ImpedimentView = null,
+  early: { earlyStart: EarlyStartView; earlyStartVeto: EarlyStartVetoView } = { earlyStart: null, earlyStartVeto: null },
 ): TicketDetail {
   const mention = (from: MentionedByRow) => ({ id: from.id, key: `${project.key}-${from.number}`, title: from.title, status: from.status, dueDate: dueDateText(from.dueDate) });
   const link = (from: LinkRow) => ({ ...mention(from), fromLinear: from.fromLinear === true });
@@ -188,6 +195,8 @@ export function toDetail(project: Pick<ProjectRow, "key">, row: TicketDetailRow,
     blocks: blocks.map(dependency),
     related: related.map(link),
     impediment,
+    earlyStart: early.earlyStart,
+    earlyStartVeto: early.earlyStartVeto,
     createdByPersonId: row.createdByPersonId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -349,10 +358,14 @@ export class TicketsService {
     }
     // Concluir exige as dependências "para entregar" finalizadas (ADR 0068, seção 3); a trava de dependências já foi pega no começo.
     if (data.status === "done") await this.requireNoOpenDeliveryDependencies(tx, project, id);
+    // Adiantável com espera aberta não conclui (ADR 0073, seção 5): fica em andamento até ligar. A linha já está travada.
+    if (data.status === "done") await this.requireNotStartedEarlyWithOpenWaits(tx, project, id);
     // O marcador de trabalho pela IA (ADR 0043) acaba ANTES da gravação da situação: o banco recusa concluído ou cancelado com marcador.
     if (data.status === "done" || data.status === "cancelled") await this.agentWork.clearTicket(tx, principal, project.key, id, "finished");
     // Concluir ou cancelar limpa o impedimento (ADR 0068, seção 5), com o evento automático.
     if (data.status === "done" || data.status === "cancelled") await this.clearImpedimentOf(tx, principal, project, ticket, { automatic: true, cause: "finished" });
+    // E limpa a marca de adiantável (ADR 0073, seção 4), também com o evento automático.
+    if (data.status === "done" || data.status === "cancelled") await this.clearEarlyStarts(tx, principal, project, [id], { automatic: true, cause: "finished" });
     if (fields.length > 0) {
       await tx.ticket.update({ where: { orgId_id: { orgId: project.orgId, id } }, data });
       await this.activity.record(tx, principal, {
@@ -424,6 +437,121 @@ export class TicketsService {
       message: `Este ticket só pode ser concluído quando ${keys.join(", ")} ficar pronto.`,
       details: { keys },
     });
+  }
+
+  /**
+   * Concluir um ticket adiantável com espera aberta é recusado (ADR 0073, seção 5): 409 `ticket_started_early_has_open_dependencies` com
+   * as chaves das esperas abertas em `details.keys`, em ordem de número. Sem a marca, a regra não vale (limite conhecido da ADR). Quem
+   * chama já pegou a trava de dependências e a linha do ticket.
+   */
+  private async requireNotStartedEarlyWithOpenWaits(tx: TenantClient, project: ProjectRow, id: string): Promise<void> {
+    const marked = await tx.ticket.findFirst({ where: { id, earlyStartAt: { not: null } }, select: { id: true } });
+    if (!marked) return;
+    const open = await tx.ticketRelation.findMany({
+      where: { fromTicketId: id, kind: "depends_on", need: "start", to: { status: { notIn: ["done", "cancelled"] } } },
+      select: { to: { select: { number: true } } },
+    });
+    if (open.length === 0) return;
+    const keys = open.map((relation) => relation.to.number).sort((a, b) => a - b).map((number) => `${project.key}-${number}`);
+    throw new ConflictException({
+      code: "ticket_started_early_has_open_dependencies",
+      message: `Este ticket começou antes de ${keys.join(", ")}; ele só pode ser concluído quando ${keys.length === 1 ? "esse ticket ficar pronto" : "esses tickets ficarem prontos"}.`,
+      details: { keys },
+    });
+  }
+
+  /**
+   * Marca o ticket como adiantável (ADR 0073): dá para começar antes das esperas e ligar depois. O caminho ÚNICO, da tela e do MCP
+   * (`principal.via` diz a origem). Mesmas conferências de editar o ticket (404, 403, projeto arquivado 409); concluído ou cancelado: 409
+   * `ticket_finished`; sem lugar na fila ou sem dependência "para começar" aberta: 409 `early_start_not_waiting`. Pelo MCP: o ticket com
+   * veto é recusado (409 `early_start_vetoed`) e a marca de uma pessoa fica como está. Uma pessoa marcar desfaz o veto e fica com a
+   * marca. Marcar de novo com o mesmo motivo não muda nada; com outro, troca. O evento não leva o motivo; o detalhe o mostra.
+   */
+  async markEarlyStart(tx: TenantClient, principal: Principal, id: string, reason: string | null): Promise<TicketPage> {
+    const { project, ticket } = await this.findVisibleTicket(tx, principal.actor, id);
+    this.authorization.editTicket(principal.actor, project.id);
+    this.requireActive(project);
+    const viaMcp = principal.via?.kind === "mcp";
+    // A trava de dependências antes da linha (ADR 0046): uma dependência nova ainda não confirmada não passa por baixo da conferência.
+    await this.lockDependencies(tx, project.id);
+    await this.lockTicketSet(tx, project, { ids: [id] });
+    const [locked] = await tx.$queryRaw<{ status: string; early_start_at: Date | null; early_start_via_mcp: boolean | null; early_start_reason: string | null; early_start_veto_at: Date | null }[]>`
+      select status, early_start_at, early_start_via_mcp, early_start_reason, early_start_veto_at from tickets where id = ${id}::uuid`;
+    if (isFinished(statusOf({ status: locked?.status ?? ticket.status }))) {
+      throw new ConflictException({ code: "ticket_finished", message: "Ticket concluído ou cancelado não é adiantável." });
+    }
+    // Com a linha travada, um filho novo ainda não confirmado espera (a chave estrangeira trava a linha do pai), e o lugar lido vale.
+    const place = (await readBranchOf(tx, scopeOf(project), [id])).get(id)?.place ?? null;
+    if (place !== "next" && place !== "waiting" && place !== "early") {
+      throw new ConflictException({ code: "early_start_not_waiting", message: "Só um ticket aberto, sem itens e esperando outro para começar pode ser adiantável." });
+    }
+    const marked = locked?.early_start_at != null;
+    if (viaMcp) {
+      if (locked?.early_start_veto_at != null) {
+        throw new ConflictException({ code: "early_start_vetoed", message: "Uma pessoa tirou a marca de adiantável deste ticket; a IA não marca de novo." });
+      }
+      if (marked && locked?.early_start_via_mcp !== true) return this.detailFor(tx, project, id, principal);
+    }
+    const unchanged = marked && locked?.early_start_via_mcp === viaMcp && (locked?.early_start_reason ?? null) === reason && locked?.early_start_veto_at == null;
+    if (!unchanged) {
+      await touchProjectVersion(tx, project.id); // ADR 0046: o lugar na fila do resumo muda.
+      await tx.ticket.update({
+        where: { orgId_id: { orgId: project.orgId, id } },
+        data: { earlyStartPersonId: principal.person.id, earlyStartAt: new Date(this.clock.now()), earlyStartViaMcp: viaMcp, earlyStartReason: reason, earlyStartVetoPersonId: null, earlyStartVetoAt: null },
+      });
+      await this.activity.record(tx, principal, { kind: "ticket.early_start_marked", subjectType: "ticket", subjectId: id, payload: { key: `${project.key}-${ticket.number}` } });
+    }
+    return this.detailFor(tx, project, id, principal);
+  }
+
+  /**
+   * Tira a marca de adiantável (ADR 0073, seção 3): mesmas conferências de `markEarlyStart`; sem marca, nada muda (sem evento). Uma
+   * pessoa tirar deixa o veto (a IA não marca de novo). Pelo MCP só sai a marca que veio pelo MCP, sem veto; a de uma pessoa é recusada
+   * (409 `early_start_by_person`).
+   */
+  async clearEarlyStart(tx: TenantClient, principal: Principal, id: string): Promise<TicketPage> {
+    const { project, ticket } = await this.findVisibleTicket(tx, principal.actor, id);
+    this.authorization.editTicket(principal.actor, project.id);
+    this.requireActive(project);
+    const viaMcp = principal.via?.kind === "mcp";
+    await this.lockTicketSet(tx, project, { ids: [id] });
+    const [locked] = await tx.$queryRaw<{ early_start_at: Date | null; early_start_via_mcp: boolean | null }[]>`select early_start_at, early_start_via_mcp from tickets where id = ${id}::uuid`;
+    if (locked?.early_start_at == null) return this.detailFor(tx, project, id, principal);
+    if (viaMcp && locked.early_start_via_mcp !== true) {
+      throw new ConflictException({ code: "early_start_by_person", message: "A marca de adiantável deste ticket foi posta por uma pessoa; só uma pessoa a tira." });
+    }
+    await touchProjectVersion(tx, project.id);
+    await tx.ticket.update({
+      where: { orgId_id: { orgId: project.orgId, id } },
+      data: {
+        earlyStartPersonId: null,
+        earlyStartAt: null,
+        earlyStartViaMcp: null,
+        earlyStartReason: null,
+        ...(viaMcp ? {} : { earlyStartVetoPersonId: principal.person.id, earlyStartVetoAt: new Date(this.clock.now()) }),
+      },
+    });
+    await this.activity.record(tx, principal, { kind: "ticket.early_start_cleared", subjectType: "ticket", subjectId: id, payload: { key: `${project.key}-${ticket.number}`, cause: "removed" } });
+    return this.detailFor(tx, project, id, principal);
+  }
+
+  /**
+   * Limpa a marca de adiantável (ADR 0073, seção 4) de cada ticket de `ticketIds` que tiver uma, na transação de quem chama, com um
+   * evento `ticket.early_start_cleared` por ticket (`extra` vai no evento: `automatic` e a `cause`, que é `finished`, `child` ou
+   * `dependency`). O veto não muda. Ticket sem marca não muda nem ganha evento. Devolve os ids limpos.
+   */
+  async clearEarlyStarts(tx: TenantClient, principal: Principal, project: Pick<ProjectRow, "id" | "key">, ticketIds: readonly string[], extra: Record<string, unknown>): Promise<string[]> {
+    if (ticketIds.length === 0) return [];
+    const cleared = await tx.$queryRaw<{ id: string; number: number }[]>`
+      update tickets set early_start_person_id = null, early_start_at = null, early_start_via_mcp = null, early_start_reason = null
+       where project_id = ${project.id}::uuid and id = any(${[...new Set(ticketIds)]}::uuid[]) and early_start_at is not null
+      returning id, number`;
+    if (cleared.length === 0) return [];
+    await touchProjectVersion(tx, project.id);
+    for (const row of [...cleared].sort((a, b) => a.number - b.number)) {
+      await this.activity.record(tx, principal, { kind: "ticket.early_start_cleared", subjectType: "ticket", subjectId: row.id, payload: { key: `${project.key}-${row.number}`, ...extra } });
+    }
+    return cleared.map((row) => row.id);
   }
 
   /**
@@ -611,6 +739,9 @@ export class TicketsService {
     const others = counts.flatMap((row) => Array.from({ length: row.n }, (_, i) => ({ id: `${row.parent_id}/${row.status}/${i}`, parentId: row.parent_id, status: row.status, ideaStage: null })));
     const nodes = toNodes([...chain.map((row) => ({ id: row.id, parentId: row.parent_id, status: row.status, ideaStage: row.idea_stage })), ...others]);
     const derived = deriveParentStatuses(nodes, chainIds);
+    // Quem tem a situação calculada tem filho: deixa de ter lugar na fila, e a marca de adiantável sai (ADR 0073, seção 4). Todo caminho
+    // que dá um filho a um ticket (criar, mover, a importação do Linear) refaz a situação do pai por aqui.
+    await this.clearEarlyStarts(tx, principal, project, [...derived.keys()], { automatic: true, cause: "child", ...event });
     for (const row of chain) {
       const to = derived.get(row.id);
       if (to === undefined || to === row.status) continue;
@@ -635,6 +766,7 @@ export class TicketsService {
   private async finishedByDerivation(tx: TenantClient, principal: Principal, project: ProjectRow, ticketId: string, event: Record<string, unknown> = {}): Promise<void> {
     await this.agentWork.clearTicket(tx, principal, project.key, ticketId, "finished");
     await this.clearImpediments(tx, principal, project, [ticketId], { ...event, automatic: true, cause: "finished" });
+    await this.clearEarlyStarts(tx, principal, project, [ticketId], { ...event, automatic: true, cause: "finished" });
   }
 
   /** O ticket e os descendentes que têm filhos, qualquer que seja a profundidade: os que podem ter a situação calculada. */
@@ -848,7 +980,12 @@ export class TicketsService {
       : null;
     const impediment: ImpedimentView = impededBy && row.impedimentReason !== null && row.impedimentAt !== null ? { reason: row.impedimentReason, by: impededBy, at: row.impedimentAt.toISOString() } : null;
     const place = branches.get(id)?.place ?? null;
-    return toDetail(project, { ...row, dueDate: dueDateText(row.dueDate), labels, place }, progress, idea, mentionedBy, dependsOn, blocks, now, by, effective, externalSource, relatedTo, impediment);
+    // A marca de adiantável (ADR 0073) só aparece com o lugar `early`; o veto, sempre que houver.
+    const personOf = (personId: string | null) => (personId === null ? null : tx.person.findFirst({ where: { id: personId }, select: { id: true, displayName: true, avatarUrl: true } }));
+    const [earlyBy, vetoBy] = await Promise.all([personOf(place === "early" ? row.earlyStartPersonId : null), personOf(row.earlyStartVetoPersonId)]);
+    const earlyStart: EarlyStartView = earlyBy && row.earlyStartAt !== null ? { by: earlyBy, at: row.earlyStartAt.toISOString(), viaMcp: row.earlyStartViaMcp === true, reason: row.earlyStartReason } : null;
+    const earlyStartVeto: EarlyStartVetoView = vetoBy && row.earlyStartVetoAt !== null ? { by: vetoBy, at: row.earlyStartVetoAt.toISOString() } : null;
+    return toDetail(project, { ...row, dueDate: dueDateText(row.dueDate), labels, place }, progress, idea, mentionedBy, dependsOn, blocks, now, by, effective, externalSource, relatedTo, impediment, { earlyStart, earlyStartVeto });
   }
 
   /**
@@ -1267,6 +1404,8 @@ export class TicketsService {
         subjectId: from.id,
         payload: { ...keys, need: { from: existing.need, to: need } },
       });
+      // Uma espera nova (ADR 0073, seção 4): a marca valia para as esperas que alguém analisou.
+      if (need === "start") await this.clearEarlyStarts(tx, principal, project, [from.id], { automatic: true, cause: "dependency", dependsOnKey: keys.dependsOnKey });
       return "changed";
     }
     if (createsDependencyCycle(edges.map((edge) => [edge.fromTicketId, edge.toTicketId] as const), from.id, to.id)) return "cycle";
@@ -1278,6 +1417,7 @@ export class TicketsService {
       subjectId: from.id,
       payload: { ...keys, need },
     });
+    if (need === "start") await this.clearEarlyStarts(tx, principal, project, [from.id], { automatic: true, cause: "dependency", dependsOnKey: keys.dependsOnKey });
     return "created";
   }
 

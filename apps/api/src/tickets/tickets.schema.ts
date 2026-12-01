@@ -1,4 +1,4 @@
-import { CONTRIBUTION_STATUSES, CONTRIBUTION_TEXT_MAX, DEPENDENCY_NEEDS, DUE_DATE_MAX, DUE_DATE_MIN, IDEA_STAGES, IMPEDIMENT_REASON_MAX, isValidDueDate, mentionsPersonRaw, PRIORITY_MAX, PRIORITY_MIN, QUEUE_PLACES } from "@treepm/domain";
+import { CONTRIBUTION_STATUSES, CONTRIBUTION_TEXT_MAX, DEPENDENCY_NEEDS, DUE_DATE_MAX, DUE_DATE_MIN, EARLY_START_REASON_MAX, IDEA_STAGES, IMPEDIMENT_REASON_MAX, isValidDueDate, mentionsPersonRaw, PRIORITY_MAX, PRIORITY_MIN, QUEUE_PLACES } from "@treepm/domain";
 import { z } from "zod";
 import { idSchema } from "../common/schemas.js";
 import { labelSchema } from "./labels.schema.js";
@@ -140,8 +140,10 @@ export const ticketSummarySchema = z.object({
   dueDate: z.string().nullable(),
   /** Bloqueado (ADR 0068, seção 5): ticket aberto com impedimento marcado; a fila "próximos para trabalhar" (ADR 0047) não o inclui. */
   blocked: z.boolean(),
-  /** Lugar na fila (ADR 0068, seção 4): livre, próximo ou esperando; nulo para ticket finalizado, com filhos ou ideia. */
+  /** Lugar na fila (ADR 0068, seção 4; ADR 0073): livre, adiantável, próximo ou esperando; nulo para ticket finalizado, com filhos ou ideia. */
   place: queuePlaceSchema.nullable(),
+  /** A marca de adiantável veio pelo MCP (ADR 0073): verdadeiro só com o lugar `early`; o card mostra ✦. */
+  earlyStartViaMcp: z.boolean(),
   /** Etiquetas do ticket (ADR 0065), em ordem de nome (chave) e id; `[]` sem etiqueta. Lidas numa consulta só para a leitura inteira. */
   labels: z.array(labelSchema),
 });
@@ -190,6 +192,38 @@ export const impedimentSchema = z
   .nullable();
 export type ImpedimentView = z.output<typeof impedimentSchema>;
 
+/**
+ * O motivo da marca de adiantável (ADR 0073): aparado, até 1000 caracteres, com a mesma guarda de menção a pessoa do impedimento. Para
+ * a pessoa é opcional (vazio ou nulo = sem motivo); pelo MCP é obrigatório (`earlyStartReasonSchema`).
+ */
+export const earlyStartReasonSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(EARLY_START_REASON_MAX)
+  .refine(noNullChar, "O texto não pode ter o caractere nulo.")
+  .refine((text) => !mentionsPersonRaw(text), noPersonMention);
+export const markEarlyStartSchema = z
+  .object({
+    reason: z
+      .string()
+      .nullish()
+      .transform((text) => (text == null || text.trim() === "" ? null : text))
+      .pipe(earlyStartReasonSchema.nullable()),
+  })
+  .strict();
+
+const earlyStartPersonSchema = z.object({ id: z.string(), displayName: z.string(), avatarUrl: z.string().nullable() });
+/**
+ * A marca de adiantável como o detalhe a mostra (ADR 0073): quem marcou, quando, se veio pelo MCP e o motivo (nulo quando não há). Nula
+ * quando o lugar na fila não é `early` (sem marca, ou a marca que sobrou num ticket que já ficou livre).
+ */
+export const earlyStartSchema = z.object({ by: earlyStartPersonSchema, at: z.string(), viaMcp: z.boolean(), reason: z.string().nullable() }).nullable();
+export type EarlyStartView = z.output<typeof earlyStartSchema>;
+/** O veto (ADR 0073, seção 3): uma pessoa tirou a marca, e a IA não marca de novo; nulo sem veto. */
+export const earlyStartVetoSchema = z.object({ by: earlyStartPersonSchema, at: z.string() }).nullable();
+export type EarlyStartVetoView = z.output<typeof earlyStartVetoSchema>;
+
 /** A prioridade que vale (ADR 0047) e o ticket de onde veio: ele mesmo quando a própria não é 0; `from` é nulo quando a cadeia toda é 0. */
 export const effectivePrioritySchema = z.object({ value: ticketPrioritySchema, from: z.object({ id: z.string(), key: z.string() }).nullable() });
 export type EffectivePriorityView = z.output<typeof effectivePrioritySchema>;
@@ -224,6 +258,10 @@ export const ticketDetailSchema = ticketSummarySchema.extend({
   related: z.array(relatedLinkSchema),
   /** O impedimento marcado (ADR 0068, seção 5); nulo quando o ticket não está bloqueado. */
   impediment: impedimentSchema,
+  /** A marca de adiantável (ADR 0073); nula quando o lugar na fila não é `early`. */
+  earlyStart: earlyStartSchema,
+  /** O veto da marca de adiantável (ADR 0073, seção 3); nulo sem veto. */
+  earlyStartVeto: earlyStartVetoSchema,
   createdByPersonId: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),

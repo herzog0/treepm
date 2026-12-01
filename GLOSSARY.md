@@ -1,59 +1,60 @@
 # TreePM
 
-A linguagem do TreePM: um projeto é uma árvore de tickets, e a ordem do trabalho vem das dependências entre eles.
+Gerenciamento de projeto em que os tickets formam uma árvore e o mapa mostra o que dá para fazer agora. Este glossário fixa as palavras do domínio; as regras ficam nas ADRs.
 
 ## Linguagem
 
-### Relações entre tickets
+### Árvore
 
-**Filho**:
-Um ticket que é um pedaço de outro ticket, o seu **Pai**. A relação diz "faz parte de" e nunca diz ordem.
-_Evite_: subtarefa, sub-issue
+**Ticket**:
+Uma unidade de trabalho de um projeto. Tem no máximo um **Pai**.
 
 **Pai**:
-Um ticket que tem **Filhos**. Ele fica pronto quando todos os filhos ficam prontos, e por isso diz "tudo aqui dentro está pronto".
-_Evite_: agrupador, épico
+O **Ticket** de que outro faz parte. Diz escopo, nunca ordem nem dono.
+_Evite_: épico, grupo, pasta
 
-**Habilitador**:
-Um **Filho** de que os irmãos dependem para começar, como a casca de uma página. Ele é o primeiro pedaço do **Pai** a ficar pronto.
-_Evite_: tratar o pai como o trabalho que vem primeiro
+**Folha**:
+Um **Ticket** sem filhos. Só a folha tem situação própria; a do **Pai** é calculada.
 
-**Depende de**:
-A relação que diz a ordem do trabalho entre dois tickets. Um ticket pode depender de vários, e cada dependência é **Para começar** ou **Para entregar**.
-_Evite_: bloqueia, blocked by (termos do Linear)
+### Ordem do trabalho
+
+**Dependência**:
+A relação "depende de" entre dois **Tickets**. É **Para começar** ou **Para entregar**.
+_Evite_: bloqueio, blocked by
 
 **Para começar**:
-O tipo de **Depende de** em que o trabalho fica parado até o outro ticket ficar pronto. Só este tipo decide quem está **Livre**.
-_Evite_: dependência forte
+A **Dependência** em que o trabalho fica parado até o outro **Ticket** ficar pronto.
 
 **Para entregar**:
-O tipo de **Depende de** em que o trabalho começa sem o outro ticket, e o ticket só fecha quando o outro fica pronto.
-_Evite_: dependência fraca, dependência falsa
+A **Dependência** em que o trabalho começa sem o outro **Ticket**, mas só fecha quando ele ficar pronto.
+_Evite_: dependência fraca, soft
 
-### Estado de um ticket
+**Espera**:
+Uma **Dependência** **Para começar** cujo alvo ainda está aberto.
 
-**Bloqueado**:
-Um ticket com um impedimento que alguém marcou, com o motivo. É um problema que pede ação, diferente de esperar a vez na fila de um **Depende de**.
-_Evite_: usar "bloqueado" para um ticket que só tem dependência aberta
+**Lugar na fila**:
+A posição calculada de uma **Folha** aberta: **Livre**, **Adiantável**, **Próximo** ou **Esperando**.
 
 **Livre**:
-Um ticket aberto, sem **Filhos**, cujas dependências **Para começar** estão todas concluídas. Pode começar agora.
-_Evite_: desbloqueado
+Uma **Folha** aberta sem **Espera**.
+_Evite_: desbloqueado, pronto para começar
+
+**Adiantável**:
+Uma **Folha** aberta com **Espera**, que uma pessoa ou uma IA marcou como possível de começar agora e ligar depois ao que ela espera. A **Dependência** não muda.
+_Evite_: liberado, desbloqueado pela IA, pode começar
 
 **Próximo**:
-Um ticket aberto que ainda tem dependência **Para começar** aberta, e todas as abertas são tickets **Livres**. Ele abre em seguida.
-_Evite_: quase livre
+Uma **Folha** aberta cujas **Esperas** são todas por **Tickets** **Livres**.
 
 **Esperando**:
-Um ticket aberto que não é **Livre** nem **Próximo**. Está na fila, e isso é normal.
-_Evite_: bloqueado, travado
+Uma **Folha** aberta com **Espera** que não é **Próximo** nem **Adiantável**.
+
+**Veto**:
+O registro de que uma pessoa tirou a marca de **Adiantável** de um **Ticket**. Enquanto existe, a IA não marca aquele **Ticket** de novo.
+_Evite_: desaprovação, rejeição
+
+**Bloqueado**:
+Um **Ticket** aberto com um **Impedimento**. Não tem relação com **Dependência**.
 
 **Impedimento**:
-O problema que alguém marca num ticket, com o motivo em texto. Um ticket aberto com impedimento está **Bloqueado**.
-_Evite_: bloqueio por dependência
-
-### Agenda
-
-**Fase**:
-Uma janela de entrega do projeto, gravada no ticket como etiqueta e data. A fase fica fora da árvore: ela nunca é pai de um ticket.
-_Evite_: usar um ticket vazio para representar uma fase
+Um obstáculo que uma pessoa ou um agente marcou num **Ticket**, com o motivo.

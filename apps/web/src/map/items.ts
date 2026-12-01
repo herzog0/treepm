@@ -27,6 +27,12 @@ export interface MapNode extends TreeNode {
   readonly enabler?: boolean;
   /** Os três números de um ticket com filhos (ADR 0069, seção 4), da subárvore inteira; ausente sem ticket que conte abaixo. */
   readonly counts?: SubtreeCounts;
+  /**
+   * A marca de adiantável (ADR 0073, seção 6): o ticket espera outro e alguém marcou que dá para começar agora. O card ganha o contorno
+   * próprio e, quando a marca veio pelo MCP, o ✦. Só no "a fazer", como a cor do lugar na fila (ADR 0069): começado, o ticket mostra a
+   * situação dele (a ADR 0073 deixa uma situação própria para "em andamento esperando a ligação" para depois). Ausente sem a marca.
+   */
+  readonly earlyStart?: { readonly viaMcp: boolean };
 }
 
 /** Quantos tickets, quantos prontos e quantos livres há abaixo de um pai (ADR 0069, seção 4). Ideias e cancelados ficam fora. */
@@ -164,6 +170,7 @@ export function buildMapItems(
         ...(muted ? { ideaDiscarded: true } : {}),
         ...(enablerIds.has(ticket.id) ? { enabler: true } : {}),
         ...(counts.has(ticket.id) ? { counts: counts.get(ticket.id)! } : {}),
+        ...(ticket.place === "early" && ticket.status === "todo" && !idea ? { earlyStart: { viaMcp: ticket.earlyStartViaMcp === true } } : {}),
       };
     });
   });

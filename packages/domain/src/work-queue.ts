@@ -81,17 +81,18 @@ function isCandidate(ticket: WorkTicket): boolean {
 const isOfOthersOnly = (ticket: WorkTicket, me: string): boolean => ticket.assigneeIds.length > 0 && !ticket.assigneeIds.includes(me);
 
 /**
- * Os ids da fila de `me` no `scope`, na ordem de trabalho (ADR 0047, com a ADR 0068). Entra o ticket que: está a fazer; não tem
- * filhos; não é ideia nem está dentro de uma; está livre (as dependências para começar finalizadas); não tem impedimento; não tem o
- * marcador de trabalho pela IA; e é da pessoa ou de ninguém. Ordem: prioridade que vale (maior primeiro), os da pessoa antes dos sem
- * responsável, o número.
+ * Os ids da fila de `me` no `scope`, na ordem de trabalho (ADR 0047, com a ADR 0068 e a ADR 0073). Entra o ticket que: está a fazer;
+ * não tem filhos; não é ideia nem está dentro de uma; está livre (as dependências para começar finalizadas) ou adiantável (com espera e
+ * com a marca); não tem impedimento; não tem o marcador de trabalho pela IA; e é da pessoa ou de ninguém. Ordem: os livres antes dos
+ * adiantáveis; em cada grupo, prioridade que vale (maior primeiro), os da pessoa antes dos sem responsável, o número.
  */
 export function workQueue(tickets: readonly WorkTicket[], me: string, scope: WorkScope = {}): string[] {
   const eff = effectiveOf(tickets);
-  const queue = ticketsInScope(tickets, scope).filter((ticket) => isCandidate(ticket) && ticket.place === "free" && !ticket.blocked && ticket.agentWork === null && !isOfOthersOnly(ticket, me));
+  const queue = ticketsInScope(tickets, scope).filter((ticket) => isCandidate(ticket) && (ticket.place === "free" || ticket.place === "early") && !ticket.blocked && ticket.agentWork === null && !isOfOthersOnly(ticket, me));
   const priorityOf = (ticket: WorkTicket): number => eff.get(ticket.id) ?? 0;
   queue.sort(
     (a, b) =>
+      Number(a.place === "early") - Number(b.place === "early") ||
       priorityOf(b) - priorityOf(a) ||
       Number(b.assigneeIds.includes(me)) - Number(a.assigneeIds.includes(me)) ||
       a.number - b.number ||
@@ -109,7 +110,8 @@ export function emptyQueueReason(tickets: readonly WorkTicket[], me: string, sco
   if (workQueue(tickets, me, scope).length > 0) return null;
   const candidates = ticketsInScope(tickets, scope).filter(isCandidate);
   if (candidates.length === 0) return "none";
-  if (candidates.every((ticket) => ticket.place !== "free")) return "all_waiting";
+  // O adiantável (ADR 0073) não está esperando: só conta como espera quem não está livre nem adiantável.
+  if (candidates.every((ticket) => ticket.place !== "free" && ticket.place !== "early")) return "all_waiting";
   if (candidates.every((ticket) => isOfOthersOnly(ticket, me))) return "all_others";
   return "none";
 }

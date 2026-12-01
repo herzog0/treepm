@@ -32,7 +32,7 @@ function withPlaces(tickets: WorkTicket[], edges: readonly DependencyEdge[] = []
     const idea = ticket.idea as { root?: boolean; stage?: "new" } | null;
     return idea?.root ? (idea.stage ?? "new") : null;
   };
-  const places = queuePlaces(tickets.map((ticket) => ({ id: ticket.id, parentId: ticket.parentId, status: ticket.status, ideaStage: stage(ticket) })), edges);
+  const places = queuePlaces(tickets.map((ticket) => ({ id: ticket.id, parentId: ticket.parentId, status: ticket.status, ideaStage: stage(ticket), earlyStart: ticket.place === "early" })), edges);
   return tickets.map((ticket) => ({ ...ticket, place: places.get(ticket.id) ?? null }));
 }
 const start = (from: number, to: number): DependencyEdge => ({ from: `t${from}`, to: `t${to}`, need: "start" });
@@ -181,5 +181,35 @@ describe("emptyQueueReason", () => {
   it("não conta o que nem estaria pronto (ideia, pai, em andamento)", () => {
     const tickets = withPlaces([t(1, null, { assigneeIds: [OTHER] }), t(2, "t1", { assigneeIds: [OTHER] }), t(3, null, { status: "in_progress" })]);
     expect(emptyQueueReason(tickets, ME, {})).toBe("all_others");
+  });
+});
+
+// ADR 0073: o adiantável não está esperando; quando ele é de outra pessoa ou está bloqueado, o motivo não é "tudo esperando".
+describe("emptyQueueReason: adiantáveis", () => {
+  const early = { place: "early" as const };
+  it("adiantáveis todos de outra pessoa: é de outra pessoa, não esperando", () => {
+    const tickets = withPlaces([t(1, null, { ...early, assigneeIds: [OTHER] }), t(2, null, { ...early, assigneeIds: [OTHER] }), t(3, null, { status: "in_progress" })], [start(1, 3), start(2, 3)]);
+    expect(emptyQueueReason(tickets, ME, {})).toBe("all_others");
+  });
+  it("adiantável bloqueado: nenhum motivo único", () => {
+    const tickets = withPlaces([t(1, null, { ...early, blocked: true }), t(2, null, { status: "in_progress" })], [start(1, 2)]);
+    expect(emptyQueueReason(tickets, ME, {})).toBe("none");
+  });
+});
+
+// ADR 0073, seção 5: os adiantáveis entram depois dos livres, na mesma ordem entre eles.
+describe("workQueue: adiantáveis", () => {
+  const early = { place: "early" as const };
+  it("entram depois de todos os livres, mesmo com prioridade maior", () => {
+    expect(ids([t(1, null, early), t(2, null), t(3, null, { ...early, priority: 1 }), t(4, null), t(5, null, { status: "done" })], ME, {}, [start(1, 2), start(3, 4)])).toEqual(["t2", "t4", "t3", "t1"]);
+  });
+  it("adiantável bloqueado, de outra pessoa ou com marcador de IA fica fora, como o livre", () => {
+    const tickets = [t(1, null, { ...early, blocked: true }), t(2, null, { ...early, assigneeIds: [OTHER] }), t(3, null, { ...early, agentWork: { until: "2099-01-01T00:00:00.000Z" } }), t(4, null)];
+    expect(ids(tickets, ME, {}, [start(1, 4), start(2, 4), start(3, 4)])).toEqual(["t4"]);
+  });
+  it("com só adiantáveis, a fila não está vazia", () => {
+    const tickets = withPlaces([t(1, null, early), t(2, null, { status: "in_progress" })], [start(1, 2)]);
+    expect(workQueue(tickets, ME)).toEqual(["t1"]);
+    expect(emptyQueueReason(tickets, ME)).toBeNull();
   });
 });

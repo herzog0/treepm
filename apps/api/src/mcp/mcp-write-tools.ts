@@ -10,7 +10,7 @@ import type { TicketCommentsService } from "../tickets/ticket-comments.service.j
 import type { AgentWorkService } from "../tickets/agent-work.service.js";
 import type { LabelRef } from "../tickets/labels.schema.js";
 import type { LabelsService } from "../tickets/labels.service.js";
-import { dependencyNeedSchema, impedimentReasonSchema, ticketDescriptionSchema, ticketPrioritySchema, ticketStatusSchema, ticketTitleSchema } from "../tickets/tickets.schema.js";
+import { dependencyNeedSchema, earlyStartReasonSchema, impedimentReasonSchema, ticketDescriptionSchema, ticketPrioritySchema, ticketStatusSchema, ticketTitleSchema } from "../tickets/tickets.schema.js";
 import { structureKey, withStructureSlot } from "../tickets/structure-queue.js";
 import type { TicketsService } from "../tickets/tickets.service.js";
 import { WRITE_LIMIT_PER_PERSON_PER_MINUTE } from "./mcp-limits.js";
@@ -23,7 +23,7 @@ import type { ProjectTools, RunInTenant, ToolContext } from "./mcp-tools.js";
  * organização ligada. NÃO reescrevem regra: chamam os serviços de ticket, comentário e marcador, com o `Principal` da pessoa do
  * token marcado com a origem (`via: mcp`) e o id do REGISTRO do token. Tudo em inglês, como as de leitura.
  */
-export const WRITE_TOOL_NAMES = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment", "set_ticket_assignees", "start_linear_sync", "continue_linear_sync", "update_project", "archive_project", "unarchive_project", "delete_project"] as const;
+export const WRITE_TOOL_NAMES = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment", "mark_early_start", "clear_early_start", "set_ticket_assignees", "start_linear_sync", "continue_linear_sync", "update_project", "archive_project", "unarchive_project", "delete_project"] as const;
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number];
 
 const keyField = z.string().trim().max(32, "Ticket key is too long.").regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]{1,9}$/, "Ticket key must look like PROJ-123.");
@@ -94,6 +94,11 @@ export const markImpedimentInput = z.strictObject({
   reason: impedimentReasonSchema.describe("Why the ticket is blocked: what is in the way and what would unblock it, 1 to 1000 characters. A mention of a person is refused."),
 });
 export const clearImpedimentInput = z.strictObject({ key: keyField.describe("Ticket key of this project, for example PROJ-47.") });
+export const markEarlyStartInput = z.strictObject({
+  key: keyField.describe("Ticket key of this project, for example PROJ-47."),
+  reason: earlyStartReasonSchema.describe("Why the work can start now and what is left to wire later, in one sentence, 1 to 1000 characters. A mention of a person is refused."),
+});
+export const clearEarlyStartInput = z.strictObject({ key: keyField.describe("Ticket key of this project, for example PROJ-47.") });
 
 export const setTicketAssigneesInput = z.strictObject({
   key: keyField.describe("Ticket key of this project, for example PROJ-47."),
@@ -115,6 +120,10 @@ const ticketSummaryOutput = z.strictObject({
   dueDate: z.string().nullable(),
   overdue: z.boolean(),
   labels: z.array(z.string()),
+  // ADR 0073: o resumo do ticket criado é o mesmo das listas (um ticket novo nunca é adiantável nem tem veto).
+  early_start: z.enum(["mcp", "person"]).nullable(),
+  early_start_vetoed: z.boolean(),
+  place: z.enum(["free", "early", "next", "waiting"]).nullable(),
 });
 export const createTicketOutput = z.strictObject({ key: z.string(), ticket: ticketSummaryOutput });
 export const setAgentWorkOutput = z.strictObject({ key: z.string(), agentWork: agentWorkOutput });
@@ -182,6 +191,16 @@ export const WRITE_TOOL_DEFINITIONS = {
     description: `Remove the impediment of one ticket, so it is no longer blocked. If the ticket has no impediment nothing changes. It changes nothing else. Returns the ticket as get_ticket does. ${NOTE}`,
     inputSchema: clearImpedimentInput,
   },
+  mark_early_start: {
+    title: "Mark a ticket as can start early",
+    description: `Mark one open ticket without child tickets, that waits for another ticket to start, as can start early: the work can start now and be wired to the other tickets later (for example, build a screen against a mocked contract). The mark is for the whole ticket: use it only when every dependency to start of the ticket can be skipped for now. The dependencies do not change. Give the reason: why the work can start now and what is left to wire later. The ticket shows as early in the queue and in get_work_queue, after the free tickets, and it cannot be done while those dependencies are open. It is refused on a ticket that does not wait for another ticket, on done or cancelled tickets, and on a ticket where a person removed the mark (early_start_vetoed). If a person already marked the ticket, nothing changes. Calling again replaces the reason. A new dependency to start removes the mark. It changes nothing else. Returns the ticket as get_ticket does. ${NOTE}`,
+    inputSchema: markEarlyStartInput,
+  },
+  clear_early_start: {
+    title: "Remove a ticket's can-start-early mark",
+    description: `Remove the can-start-early mark of one ticket, when it was made through MCP (an agent changed its mind). A mark made by a person is refused: only a person removes it. If the ticket has no mark nothing changes. It changes nothing else. Returns the ticket as get_ticket does. ${NOTE}`,
+    inputSchema: clearEarlyStartInput,
+  },
 } as const;
 
 /** Só existe para token de escrita COM o alcance de pessoas efetivo (ADR 0062). */
@@ -228,6 +247,9 @@ const CONFLICTS: Record<string, string> = {
   dependency_self: "A ticket cannot depend on itself.",
   dependency_cycle: "That dependency would close a cycle of dependencies.",
   ticket_finished: "A done or cancelled ticket cannot be marked as blocked.",
+  early_start_not_waiting: "Only an open ticket without child tickets that waits for another ticket to start can be marked as can start early.",
+  early_start_vetoed: "A person removed the can-start-early mark from this ticket, so it is not marked again through MCP. Leave it as it is.",
+  early_start_by_person: "A person marked this ticket as can start early; only a person can remove that mark.",
   request_id_reused: "requestId already used with a different request. Use a new requestId for a new request.",
   label_limit_ticket: `A ticket can have at most ${LABELS_PER_TICKET} labels. Remove one first. Nothing was changed.`,
   label_limit_project: "This project already has the most labels it can have (200). Delete one on the TreePM screen first. Nothing was changed.",
@@ -247,6 +269,11 @@ export function refusalMessage(error: unknown): string | null {
     const keys = (payload as { details?: { keys?: unknown } }).details?.keys;
     const list = Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string").join(", ") : "";
     return `This ticket depends on ${list || "other tickets"} to deliver: finish or cancel ${list ? "them" : "those"} first, or change the dependency to start.`;
+  }
+  if (status === 409 && code === "ticket_started_early_has_open_dependencies") {
+    const keys = (payload as { details?: { keys?: unknown } }).details?.keys;
+    const list = Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string").join(", ") : "";
+    return `This ticket started early and still waits for ${list || "other tickets"} to start: it can stay in progress, and it can be done when ${list ? "they are" : "those are"} finished or cancelled.`;
   }
   if (status === 409) return (typeof code === "string" ? CONFLICTS[code] : undefined) ?? "The change conflicts with the current state of the ticket.";
   return null;
@@ -407,6 +434,29 @@ export class WriteTools {
   async clearImpediment(input: z.infer<typeof clearImpedimentInput>) {
     return this.write(input.key, async (tx, principal, id, number) => {
       await this.services.tickets.clearImpediment(tx, principal, id);
+      return this.reader.ticketIn(tx, principal, number);
+    });
+  }
+
+  /** Marca o ticket como adiantável (ADR 0073) pelo mesmo caminho da tela; o serviço sabe pela origem que veio pelo MCP. */
+  async markEarlyStart(input: z.infer<typeof markEarlyStartInput>) {
+    return this.write(input.key, async (tx, principal, id, number) => {
+      try {
+        await this.services.tickets.markEarlyStart(tx, principal, id, input.reason);
+      } catch (error) {
+        // `ticket_finished` é comum ao impedimento; aqui a frase é da marca.
+        const payload = error instanceof HttpException ? error.getResponse() : null;
+        if (typeof payload === "object" && payload !== null && (payload as { code?: unknown }).code === "ticket_finished") throw new ToolInputError("A done or cancelled ticket cannot be marked as can start early.");
+        throw error;
+      }
+      return this.reader.ticketIn(tx, principal, number);
+    });
+  }
+
+  /** Tira a marca de adiantável que veio pelo MCP (ADR 0073, seção 3), sem veto. */
+  async clearEarlyStart(input: z.infer<typeof clearEarlyStartInput>) {
+    return this.write(input.key, async (tx, principal, id, number) => {
+      await this.services.tickets.clearEarlyStart(tx, principal, id);
       return this.reader.ticketIn(tx, principal, number);
     });
   }

@@ -12,6 +12,8 @@ export interface PlayBarProps {
   person: { name: string; position: number; total: number } | null;
   /** O ticket do passo (chave e título), para a região viva; `null` quando ele não está mais disponível. */
   ticket: { key: string; title: string } | null;
+  /** "Próximos para trabalhar": o passo está no grupo dos adiantáveis, que vem depois dos livres (ADR 0073); a barra diz o título dele. */
+  group?: "early" | null;
   onPrevious: () => void;
   onNext: () => void;
   onRestart: () => void;
@@ -28,7 +30,7 @@ const Arrow = ({ back = false }: { back?: boolean }) => (
  * A barra do play (ADR 0048): toma o lugar da barra de pedidos enquanto o modo dura. Nome do modelo e alcance à esquerda, a
  * posição, voltar, avançar, (recomeçar no último passo) e sair. Uma região viva educada anuncia a posição a cada passo.
  */
-export const PlayBar = forwardRef<HTMLButtonElement, PlayBarProps>(function PlayBar({ template, scopeText, current, total, person, ticket, onPrevious, onNext, onRestart, onExit }, nextRef) {
+export const PlayBar = forwardRef<HTMLButtonElement, PlayBarProps>(function PlayBar({ template, scopeText, current, total, person, ticket, group = null, onPrevious, onNext, onRestart, onExit }, nextRef) {
   const { t } = useTranslation("play");
   const atEnd = current >= total;
   const position = t("bar.position", { current, total });
@@ -37,6 +39,7 @@ export const PlayBar = forwardRef<HTMLButtonElement, PlayBarProps>(function Play
       <div className="play-info">
         <strong className="play-name">{t(`template.${template}.name`)}</strong>
         <span className="play-sub">
+          {group === "early" && <span className="play-group">{t("bar.groupEarly")}</span>}
           {person && <span className="play-person">{t("bar.person", { name: person.name, current: person.position, total: person.total })}</span>}
           <span className={ticket === null ? "play-missing" : "play-scope"}>{ticket === null ? t("bar.missing") : scopeText}</span>
         </span>

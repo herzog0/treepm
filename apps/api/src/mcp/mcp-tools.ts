@@ -59,6 +59,11 @@ const ideaSchema = z
   .describe("null for ordinary work. An idea is not accepted work yet: `root` is the idea itself (with its stage), `inside` is a ticket that is part of an idea (`root` is the key of the idea).");
 const agentWorkSchema = z.strictObject({ until: z.string() }).nullable().describe("Set while an agent is marked as working on this ticket right now (`until` is when the mark expires); null otherwise.");
 
+const placeField = z
+  .enum(["free", "early", "next", "waiting"])
+  .nullable()
+  .describe("Place in the queue, for an open ticket without children that is not an idea: free (every dependency to start is finished), early (it waits for another ticket to start, but someone marked that the work can start now; see early_start), next (it waits only for free tickets) or waiting (it waits for tickets that wait too). Null otherwise.");
+
 const summarySchema = z.strictObject({
   key: z.string().describe("Ticket key, for example PROJ-47."),
   title: z.string(),
@@ -72,6 +77,12 @@ const summarySchema = z.strictObject({
   dueDate: z.string().nullable().describe("The due date, a calendar day YYYY-MM-DD with no time and no time zone; null when the ticket has none."),
   overdue: z.boolean().describe("True when the ticket has a due date before today and is todo, in_progress or in_review (done and cancelled are never overdue). Today is the current day in UTC."),
   labels: z.array(z.string()).describe("The names of the ticket's labels, in name order; empty when it has none."),
+  early_start: z
+    .enum(["mcp", "person"])
+    .nullable()
+    .describe("Set when the ticket can start early: it waits for another ticket to start, and someone judged the work can start now and be wired later (see mark_early_start). mcp: an agent marked it through MCP; person: a person marked it on the screen. Null otherwise."),
+  early_start_vetoed: z.boolean().describe("True when a person removed the can-start-early mark from this ticket: do not mark it again."),
+  place: placeField,
 });
 const listSchema = z.strictObject({
   tickets: z.array(summarySchema),
@@ -81,7 +92,9 @@ const directionsSchema = z.strictObject({ outgoing: listSchema, incoming: listSc
 const progressSchema = z.strictObject({ done: z.number().int(), total: z.number().int(), excluded: z.number().int(), ideas: z.number().int() });
 
 export const searchTicketsOutput = listSchema;
-const queueTicketSchema = summarySchema.extend({ path: z.array(z.strictObject({ key: z.string(), title: z.string() })).describe("From the top-level ancestor down to the parent: key and title of each; empty for a top-level ticket.") });
+const queueTicketSchema = summarySchema.extend({
+  place: z.enum(["free", "early"]).describe("free: nothing to wait for; early: it still waits for another ticket to start, but it can start early (see early_start). The queue lists free tickets first."),
+  path: z.array(z.strictObject({ key: z.string(), title: z.string() })).describe("From the top-level ancestor down to the parent: key and title of each; empty for a top-level ticket.") });
 export const workQueueOutput = z.strictObject({
   tickets: z.array(queueTicketSchema).describe("The queue in working order: the best next ticket first."),
   total: z.number().int().describe("How many tickets are in the whole queue (more than `tickets` when `truncated`)."),
@@ -102,10 +115,15 @@ export const getTicketOutput = z.strictObject({
   title: z.string(),
   status: ticketStatusSchema,
   blocked: z.boolean().describe("True when someone marked an impediment on this open ticket (see mark_impediment): something is in the way and needs action. Waiting for another ticket is not blocked."),
-  place: z
-    .enum(["free", "next", "waiting"])
+  place: placeField,
+  early_start: z
+    .strictObject({
+      by: z.enum(["mcp", "person"]).describe("mcp: an agent marked it through MCP; person: a person marked it on the screen."),
+      reason: z.string().nullable().describe("Why the work can start now and what is left to wire later. Only for a mark made through MCP; null for a mark made by a person."),
+    })
     .nullable()
-    .describe("Place in the queue, for an open ticket without children that is not an idea: free (every dependency to start is finished), next (it waits only for free tickets) or waiting (it waits for tickets that wait too). Null otherwise."),
+    .describe("Set when the ticket can start early (place early); null otherwise."),
+  early_start_vetoed: z.boolean().describe("True when a person removed the can-start-early mark from this ticket: mark_early_start is refused on it."),
   idea: ideaSchema,
   agentWork: agentWorkSchema,
   priority: summarySchema.shape.priority,
@@ -163,7 +181,7 @@ const listPeopleSchema = z.strictObject({ tickets: z.array(summaryPeopleSchema),
 const directionsPeopleSchema = z.strictObject({ outgoing: listPeopleSchema, incoming: listPeopleSchema });
 const searchTicketsPeopleOutput = listPeopleSchema;
 const listTicketsPeopleOutput = listPeopleSchema.extend({ after: listTicketsOutput.shape.after });
-const workQueuePeopleOutput = workQueueOutput.extend({ tickets: z.array(summaryPeopleSchema.extend({ path: queueTicketSchema.shape.path })) });
+const workQueuePeopleOutput = workQueueOutput.extend({ tickets: z.array(summaryPeopleSchema.extend({ place: queueTicketSchema.shape.place, path: queueTicketSchema.shape.path })) });
 const getTicketPeopleOutput = getTicketOutput.extend({
   assignees: assigneesField,
   path: z.array(summaryPeopleSchema),
@@ -211,7 +229,7 @@ const definitions = (people: boolean) => ({
   },
   get_ticket: {
     title: "Get a ticket",
-    description: `Read one ticket in full: complete description, status, parent, the path from the top of the tree down to the parent, children, the relations in both directions and, for a ticket imported from Linear, its Linear identifier and address. ${MEANING} ${MEANING_LINEAR} For \`mentions\`, \`outgoing\` lists tickets this one cites and \`incoming\` lists tickets that cite it. For \`depends_on\`, \`outgoing\` lists tickets this one depends on and \`incoming\` lists tickets that depend on this one, each with its need. \`blocked\` is an impediment someone marked; \`place\` is free, next or waiting. \`related\` is one list without direction: the same pair shows on both tickets.`,
+    description: `Read one ticket in full: complete description, status, parent, the path from the top of the tree down to the parent, children, the relations in both directions and, for a ticket imported from Linear, its Linear identifier and address. ${MEANING} ${MEANING_LINEAR} For \`mentions\`, \`outgoing\` lists tickets this one cites and \`incoming\` lists tickets that cite it. For \`depends_on\`, \`outgoing\` lists tickets this one depends on and \`incoming\` lists tickets that depend on this one, each with its need. \`blocked\` is an impediment someone marked; \`place\` is free, early, next or waiting. \`related\` is one list without direction: the same pair shows on both tickets.`,
     inputSchema: getTicketInput,
     outputSchema: people ? getTicketPeopleOutput : getTicketOutput,
   },
@@ -223,7 +241,7 @@ const definitions = (people: boolean) => ({
   },
   get_work_queue: {
     title: "Get the work queue",
-    description: `The "next to work on" queue of the person who owns the token, in this project (or inside one branch with \`under\`), in working order: highest effective priority first, then tickets assigned to that person before unassigned ones, then ticket number. A ticket is in the queue when it is todo, has no child ticket, is not an idea nor inside one, is free (every dependency to start is finished; dependencies to deliver do not count), is not blocked by a marked impediment, has no agent working mark, and is assigned to that person or to nobody. It is the same queue the TreePM screen shows. It is the queue of the person who owns the token, not of the whole team. Each call reads the whole project (do not call it in a loop; call it when you need to pick work, not per ticket). It does not change anything: it does not start a ticket, assign it or mark it as worked on; use update_ticket_status and set_agent_work for that. When the queue is empty, \`empty_reason\` says why. ${MEANING}`,
+    description: `The "next to work on" queue of the person who owns the token, in this project (or inside one branch with \`under\`), in working order: free tickets first, then tickets that can start early; inside each group, highest effective priority first, then tickets assigned to that person before unassigned ones, then ticket number. A ticket is in the queue when it is todo, has no child ticket, is not an idea nor inside one, is free (every dependency to start is finished; dependencies to deliver do not count) or can start early (marked with mark_early_start while it still waits), is not blocked by a marked impediment, has no agent working mark, and is assigned to that person or to nobody. It is the same queue the TreePM screen shows. It is the queue of the person who owns the token, not of the whole team. Each call reads the whole project (do not call it in a loop; call it when you need to pick work, not per ticket). It does not change anything: it does not start a ticket, assign it or mark it as worked on; use update_ticket_status and set_agent_work for that. Each item carries its \`place\` (free or early). When the queue is empty, \`empty_reason\` says why. ${MEANING}`,
     inputSchema: workQueueInput,
     outputSchema: people ? workQueuePeopleOutput : workQueueOutput,
   },
@@ -359,7 +377,7 @@ export class ProjectTools {
       async (tx, value) => {
         const keys = await this.parentKeys(tx, value.tickets);
         const who = await this.assigneesOf(tx, value.tickets);
-        return { tickets: value.tickets.map((ticket: QueueTicket) => ({ ...this.summary(ticket, keys, who), path: ticket.path })), total: value.total, truncated: value.truncated, empty_reason: value.emptyReason };
+        return { tickets: value.tickets.map((ticket: QueueTicket) => ({ ...this.summary(ticket, keys, who), place: ticket.place === "early" ? ("early" as const) : ("free" as const), path: ticket.path })), total: value.total, truncated: value.truncated, empty_reason: value.emptyReason };
       },
     );
     return fit(queue, (value) => [value]);
@@ -420,6 +438,9 @@ export class ProjectTools {
       // O impedimento só como fato (ADR 0068): o motivo não sai pelo MCP.
       blocked: ticket.blocked,
       place: ticket.place,
+      // A marca de adiantável (ADR 0073): o motivo só volta pelo MCP quando chegou pelo MCP; o de uma pessoa fica na tela (TREEPM-623).
+      early_start: ticket.earlyStart === null ? null : { by: ticket.earlyStart, reason: ticket.earlyStart === "mcp" ? await this.earlyStartReason(tx, ticket.id) : null },
+      early_start_vetoed: ticket.earlyStartVetoed,
       idea: self.idea,
       agentWork: self.agentWork,
       priority: self.priority,
@@ -484,6 +505,12 @@ export class ProjectTools {
     return byId;
   }
 
+  /** O motivo da marca de adiantável vinda pelo MCP (ADR 0073, seção 8); quem chama já sabe que a marca é do MCP. */
+  private async earlyStartReason(tx: TenantClient, id: string): Promise<string | null> {
+    const row = await tx.ticket.findFirst({ where: { id, earlyStartViaMcp: true }, select: { earlyStartReason: true } });
+    return row?.earlyStartReason ?? null;
+  }
+
   private summary(entry: QueryTicketSummary, keys: ReadonlyMap<string, string>, who: ReadonlyMap<string, Assignee[]> | null = null): Summary {
     return {
       key: entry.key,
@@ -500,6 +527,9 @@ export class ProjectTools {
       overdue: isOverdue({ dueDate: entry.dueDate, category: entry.status, today: this.query.utcToday(), idea: entry.idea !== null }),
       // Etiquetas (ADR 0065): só os nomes, pelo limpador (podem ter vindo do Linear); nem o id daqui nem o de lá.
       labels: entry.labels.map((label) => labelOut(label.name)),
+      early_start: entry.earlyStart,
+      early_start_vetoed: entry.earlyStartVetoed,
+      place: entry.place,
       ...(who === null ? {} : { assignees: who.get(entry.id) ?? [] }),
     };
   }

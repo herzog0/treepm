@@ -133,16 +133,18 @@ describe("MCP", () => {
 
   it("list_tickets com `under` e `after` não traz a árvore inteira", async () => {
     const f = world.plan.fixtures;
+    // Três leituras do tamanho da página: a página, a situação de ideia e o ramo (o lugar na fila e a marca de adiantável, ADR 0073).
     const under = await mcp("list_tickets", { under: `BG-${T(f.shallow).number}`, limit: 20 });
-    expect(under.rows).toBeLessThanOrEqual(2 * 21 + 20);
+    expect(under.rows).toBeLessThanOrEqual(3 * 21 + 20);
     const after = await mcp("list_tickets", { after: `BG-${N - 60}`, limit: 20 });
-    expect(after.rows).toBeLessThanOrEqual(2 * 21 + 20);
+    expect(after.rows).toBeLessThanOrEqual(3 * 21 + 20);
   });
 
   it("get_project_overview conta por situação e traz só os tickets do topo", async () => {
     const tops = world.plan.tickets.filter((t) => t.parent === null).length;
     const { rows, chars } = await mcp("get_project_overview");
-    expect(rows).toBeLessThanOrEqual(tops + 40);
+    // O ramo dos tickets do topo (o lugar na fila e a marca de adiantável, ADR 0073) lê uma linha por ticket do topo.
+    expect(rows).toBeLessThanOrEqual(2 * tops + 40);
     expect(rows).toBeLessThan(N);
     expect(chars).toBeLessThan(GIANT);
   });
@@ -154,7 +156,8 @@ describe("MCP", () => {
 
   it("search_tickets lê só o necessário para buscar (sem descrição inteira) e não monta uma segunda leitura do projeto", async () => {
     const { rows, chars } = await mcp("search_tickets", { query: "relatórios" });
-    expect(rows).toBeLessThanOrEqual(N + 20);
+    // + o ramo dos resultados (o lugar na fila e a marca de adiantável, ADR 0073): no máximo um por resultado.
+    expect(rows).toBeLessThanOrEqual(N + 40);
     expect(chars).toBeLessThan(GIANT);
   });
 });

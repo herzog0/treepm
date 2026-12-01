@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ApiClient, DependencyNeed, IdeaStage, Person, TicketDetail, TicketStatus, TicketSummary, UpdateTicketBody } from "../api/client.js";
 import { useRecentPlaces } from "../assistant/RecentPlacesContext.js";
 import { useDescribeApiError } from "../api/errorText.js";
+import type { ApiErrorAction } from "../api/errorText.js";
 import { useStatusText } from "../map/nodeContent.js";
 import { StatusMark } from "../map/StatusMark.js";
 import { isBlocked } from "../map/ticketState.js";
@@ -24,9 +25,9 @@ import { useLocalToday } from "./clock.js";
 const STATUSES: readonly TicketStatus[] = ["todo", "in_progress", "in_review", "done", "cancelled"];
 
 type Action = ReturnType<typeof useAction>;
-const ActionError = ({ action }: { action: Action }) => {
+const ActionError = ({ action, kind }: { action: Action; kind?: ApiErrorAction }) => {
   const describeError = useDescribeApiError();
-  return action.error ? <p role="alert" className="ticket-error">{describeError(action.error)}</p> : null;
+  return action.error ? <p role="alert" className="ticket-error">{describeError(action.error, kind)}</p> : null;
 };
 
 /** Esc dentro da edição cancela só a edição: não chega à página, que fecharia. */
@@ -960,6 +961,74 @@ export function ImpedimentField({ client, detail, canEdit, onDone, onSaved }: Fi
         </button>
       </div>
       <ActionError action={action} />
+    </div>
+  );
+}
+
+/** Tamanho máximo do motivo da marca de adiantável; a API confere o mesmo (ADR 0073). */
+const EARLY_START_REASON_MAX = 1000;
+
+/**
+ * A marca de adiantável (ADR 0073, seção 6): o ticket que espera outro e que alguém marcou como possível de começar agora. Com a marca,
+ * mostra o motivo (quando há), quem marcou e quando, o selo "pelo MCP" quando veio de um agente, e "Tirar a marca" para quem pode
+ * alterar. `marking`: a pessoa abriu a marcação no menu "Mais ações"; o motivo é opcional. Sem marca, o veto (uma pessoa tirou a marca e
+ * a IA não marca de novo) aparece como aviso. `onDone` fecha a marcação. Esc dentro da edição cancela só a edição.
+ */
+export function EarlyStartField({ client, detail, canEdit, marking, onDone, onSaved }: FieldBase & { canEdit: boolean; marking: boolean; onDone: () => void }) {
+  const { t, i18n } = useTranslation("ticket");
+  const [reason, setReason] = useState("");
+  const action = useAction();
+  const language = i18n.language as Language;
+  const earlyStart = detail.earlyStart ?? null;
+  const veto = detail.earlyStartVeto ?? null;
+  const cancel = () => {
+    setReason("");
+    action.clear();
+    onDone();
+  };
+  const save = async () => {
+    const text = reason.trim();
+    const result = await action.run(() => client.markTicketEarlyStart(detail.id, text === "" ? null : text));
+    if (!result.ok) return;
+    cancel();
+    onSaved();
+  };
+  const clear = async () => {
+    const result = await action.run(() => client.clearTicketEarlyStart(detail.id));
+    if (result.ok) onSaved();
+  };
+  if (earlyStart) {
+    return (
+      <div className="ticket-impediment">
+        {earlyStart.reason !== null && <p className="ticket-impediment-reason">{earlyStart.reason}</p>}
+        <p className="ticket-muted">
+          {t("earlyStart.by", { name: earlyStart.by.displayName, date: formatDateTime(language, earlyStart.at) })}
+          {earlyStart.viaMcp && <> <span className="ticket-via" title={t("activity.viaTitle")}>{t("activity.via")}</span></>}
+        </p>
+        {canEdit && (
+          <button type="button" className="text" disabled={action.busy} onClick={() => void clear()}>
+            {t("earlyStart.clear")}
+          </button>
+        )}
+        <ActionError action={action} kind="earlyStart" />
+      </div>
+    );
+  }
+  const vetoNotice = veto && <p className="ticket-muted">{t("earlyStart.veto", { name: veto.by.displayName, date: formatDateTime(language, veto.at) })}</p>;
+  if (!marking) return <div className="ticket-impediment">{vetoNotice}</div>;
+  return (
+    <div className="ticket-impediment" onKeyDown={cancelOnEscape(cancel)}>
+      {vetoNotice}
+      <textarea aria-label={t("earlyStart.reasonLabel")} placeholder={t("earlyStart.reasonLabel")} autoFocus maxLength={EARLY_START_REASON_MAX} rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
+      <div className="ticket-impediment-actions">
+        <button type="button" disabled={action.busy} onClick={() => void save()}>
+          {t("earlyStart.save")}
+        </button>
+        <button type="button" className="text" disabled={action.busy} onClick={cancel}>
+          {t("earlyStart.cancel")}
+        </button>
+      </div>
+      <ActionError action={action} kind="earlyStart" />
     </div>
   );
 }

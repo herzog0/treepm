@@ -31,7 +31,8 @@
     "priority": "Prioridad",
     "dueDate": "Fecha límite",
     "labels": "Etiquetas",
-    "impediment": "Impedimento"
+    "impediment": "Impedimento",
+    "earlyStart": "Adelantable"
   },
   "create": {
     "heading": "Nuevo ticket",
@@ -347,6 +348,13 @@
     "dependencyAddedDeliver_noActor": "Pasó a depender de <ticket>{{ticket}}</ticket> para entregar",
     "dependencyNeedChanged": "<who>{{actor}}</who> cambió la dependencia de <ticket>{{ticket}}</ticket> de “{{from}}” a “{{to}}”",
     "dependencyNeedChanged_noActor": "La dependencia de <ticket>{{ticket}}</ticket> cambió de “{{from}}” a “{{to}}”",
+    "earlyStartMarked": "<who>{{actor}}</who> lo marcó como adelantable",
+    "earlyStartMarked_noActor": "Marcado como adelantable",
+    "earlyStartCleared": "<who>{{actor}}</who> quitó la marca de adelantable",
+    "earlyStartCleared_noActor": "Se quitó la marca de adelantable",
+    "earlyStartCleared_dependency": "La marca de adelantable cayó: el ticket recibió una dependencia nueva para empezar",
+    "earlyStartCleared_finished": "La marca de adelantable se limpió al terminar o cancelar el ticket",
+    "earlyStartCleared_child": "La marca de adelantable se limpió: el ticket recibió un elemento",
     "impedimentMarked": "<who>{{actor}}</who> marcó un impedimento",
     "impedimentMarked_noActor": "Impedimento marcado",
     "impedimentCleared": "<who>{{actor}}</who> quitó el impedimento",
@@ -463,5 +471,14 @@
     "cancel": "Cancelar",
     "clear": "Quitar impedimento",
     "by": "Marcado por {{name}} el {{date}}"
+  },
+  "earlyStart": {
+    "mark": "Marcar como adelantable",
+    "reasonLabel": "Motivo (opcional)",
+    "save": "Marcar",
+    "cancel": "Cancelar",
+    "clear": "Quitar la marca",
+    "by": "Marcado por {{name}} el {{date}}",
+    "veto": "{{name}} quitó la marca el {{date}}; la IA no vuelve a marcar este ticket."
   }
 }

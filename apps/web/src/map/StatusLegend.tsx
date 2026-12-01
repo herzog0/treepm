@@ -25,6 +25,11 @@ export function StatusLegend() {
               </li>
             ))}
           </ul>
+          {/* Adiantável (ADR 0073): a cor do livre, com o contorno próprio; fica fora da lista, que é a precedência das cores. */}
+          <p className="map-legend-early">
+            <span className="map-legend-swatch" style={{ background: SITUATION_COLORS.free }} aria-hidden="true" />
+            {t("legend.early")}
+          </p>
           <p>{t("legend.hint")}</p>
           <p>{t("legend.parentCounts")}</p>
           {(["waitsFor", "unlocks", "deliver"] as const).map((kind) => (

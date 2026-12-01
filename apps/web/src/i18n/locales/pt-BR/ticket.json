@@ -31,7 +31,8 @@
     "priority": "Prioridade",
     "dueDate": "Prazo",
     "labels": "Etiquetas",
-    "impediment": "Impedimento"
+    "impediment": "Impedimento",
+    "earlyStart": "Adiantável"
   },
   "create": {
     "heading": "Novo ticket",
@@ -347,6 +348,13 @@
     "dependencyAddedDeliver_noActor": "Passou a depender de <ticket>{{ticket}}</ticket> para entregar",
     "dependencyNeedChanged": "<who>{{actor}}</who> mudou a dependência de <ticket>{{ticket}}</ticket> de “{{from}}” para “{{to}}”",
     "dependencyNeedChanged_noActor": "A dependência de <ticket>{{ticket}}</ticket> mudou de “{{from}}” para “{{to}}”",
+    "earlyStartMarked": "<who>{{actor}}</who> marcou como adiantável",
+    "earlyStartMarked_noActor": "Marcado como adiantável",
+    "earlyStartCleared": "<who>{{actor}}</who> tirou a marca de adiantável",
+    "earlyStartCleared_noActor": "A marca de adiantável foi tirada",
+    "earlyStartCleared_dependency": "A marca de adiantável caiu: o ticket ganhou uma dependência nova para começar",
+    "earlyStartCleared_finished": "A marca de adiantável foi limpa ao concluir ou cancelar o ticket",
+    "earlyStartCleared_child": "A marca de adiantável foi limpa: o ticket ganhou um item",
     "impedimentMarked": "<who>{{actor}}</who> marcou um impedimento",
     "impedimentMarked_noActor": "Impedimento marcado",
     "impedimentCleared": "<who>{{actor}}</who> limpou o impedimento",
@@ -463,5 +471,14 @@
     "cancel": "Cancelar",
     "clear": "Limpar impedimento",
     "by": "Marcado por {{name}} em {{date}}"
+  },
+  "earlyStart": {
+    "mark": "Marcar como adiantável",
+    "reasonLabel": "Motivo (opcional)",
+    "save": "Marcar",
+    "cancel": "Cancelar",
+    "clear": "Tirar a marca",
+    "by": "Marcado por {{name}} em {{date}}",
+    "veto": "{{name}} tirou a marca em {{date}}; a IA não marca este ticket de novo."
   }
 }

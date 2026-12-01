@@ -114,10 +114,12 @@ const ticketSummarySchema = z.object({
   /** Bloqueado (ADR 0068, seção 5): aberto com impedimento marcado; a fila "próximos para trabalhar" deixa o ticket de fora. A API sempre manda; ausente = não. */
   blocked: z.boolean().optional(),
   /**
-   * Lugar na fila (ADR 0068, seção 4): livre, próximo ou esperando; nulo para ticket finalizado, com filhos ou ideia. A API sempre manda;
-   * opcional só para os dados de teste literais (ausente = nulo). Um valor desconhecido (API mais nova) vale nulo.
+   * Lugar na fila (ADR 0068, seção 4; ADR 0073): livre, adiantável, próximo ou esperando; nulo para ticket finalizado, com filhos ou ideia.
+   * A API sempre manda; opcional só para os dados de teste literais (ausente = nulo). Um valor desconhecido (API mais nova) vale nulo.
    */
-  place: z.enum(["free", "next", "waiting"]).nullable().catch(null).optional(),
+  place: z.enum(["free", "early", "next", "waiting"]).nullable().catch(null).optional(),
+  /** A marca de adiantável veio pelo MCP (ADR 0073): só verdadeiro com `place` `early`; o card mostra ✦. Ausente ou estranho: não. */
+  earlyStartViaMcp: z.boolean().catch(false).optional(),
   /** Prazo (ADR 0064): data de calendário `AAAA-MM-DD`, sem hora nem fuso; `null` sem prazo. A API sempre manda e não diz se está atrasado (o "hoje" é o do navegador); ausente = sem prazo. */
   dueDate: z.string().nullable().optional(),
   /** Etiquetas do ticket (ADR 0065), por nome; a API sempre manda. Opcional só para os dados de teste literais: ausente = nenhuma (leia com `?? []`). */
@@ -137,6 +139,10 @@ export type DependencyNeed = "start" | "deliver";
 const dependencyLinkSchema = relationLinkSchema.extend({ need: z.enum(["start", "deliver"]).optional() });
 /** O impedimento marcado (ADR 0068, seção 5): o motivo, quem marcou e quando. */
 const impedimentSchema = z.object({ reason: z.string(), by: z.object({ id: z.string(), displayName: z.string(), avatarUrl: z.string().nullable() }), at: z.string() });
+/** A marca de adiantável (ADR 0073): quem marcou, quando, se veio pelo MCP e o motivo (opcional para a pessoa). */
+const earlyStartSchema = z.object({ by: z.object({ id: z.string(), displayName: z.string(), avatarUrl: z.string().nullable() }), at: z.string(), viaMcp: z.boolean(), reason: z.string().nullable() });
+/** O veto (ADR 0073): uma pessoa tirou a marca; a IA não marca de novo até uma pessoa marcar. */
+const earlyStartVetoSchema = z.object({ by: z.object({ id: z.string(), displayName: z.string(), avatarUrl: z.string().nullable() }), at: z.string() });
 const contributionStatus = z.enum(["todo", "in_progress", "done"]);
 const contributionSchema = z.object({
   id: z.string(),
@@ -182,6 +188,10 @@ const ticketDetailSchema = ticketSummarySchema.extend({
   blocks: z.array(dependencyLinkSchema),
   /** O impedimento marcado (ADR 0068, seção 5); nulo sem impedimento. Ausente (API antiga, dados de teste literais): nenhum; leia com `?? null`. */
   impediment: impedimentSchema.nullable().optional(),
+  /** A marca de adiantável (ADR 0073); não nula só com `place` `early`. Ausente (API antiga, dados de teste literais): nenhuma; leia com `?? null`. */
+  earlyStart: earlyStartSchema.nullable().optional(),
+  /** O veto da marca de adiantável (ADR 0073); nulo sem veto. Ausente: nenhum; leia com `?? null`. */
+  earlyStartVeto: earlyStartVetoSchema.nullable().optional(),
   /** "Relacionado a" (ADR 0061, fatia 3): simétrica, aparece nos dois tickets; só vem do Linear. Um servidor antigo não manda (vale vazia). */
   related: z.array(relationLinkSchema).default([]),
   createdByPersonId: z.string(),
@@ -489,6 +499,12 @@ const activityEntrySchema = z.discriminatedUnion("type", [
   /** Impedimento marcado e limpo (ADR 0068, seção 5): só o fato; limpo ao concluir ou cancelar vem `automatic`. */
   z.object({ ...activityBase, type: z.literal("impediment_marked") }),
   z.object({ ...activityBase, type: z.literal("impediment_cleared") }),
+  /**
+   * Marca de adiantável (ADR 0073): marcada (pelo MCP vem `via`) e tirada, com a causa: `removed` (alguém tirou), `dependency` (dependência
+   * nova para começar), `finished` (concluiu ou cancelou), `child` (o ticket ganhou um filho); as três últimas vêm `automatic`.
+   */
+  z.object({ ...activityBase, type: z.literal("early_start_marked") }),
+  z.object({ ...activityBase, type: z.literal("early_start_cleared"), cause: z.enum(["removed", "dependency", "finished", "child"]) }),
   z.object({ ...activityBase, type: z.literal("dependency_removed"), ticket: activityTicketSchema }),
   /** "Relacionado a" removida aqui (ADR 0061, fatia 3); a relação só é criada pelo Linear. */
   z.object({ ...activityBase, type: z.literal("related_removed"), ticket: activityTicketSchema }),
@@ -782,9 +798,11 @@ function chatDetailsOf(code: string, details: unknown): Record<string, unknown> 
   return CHAT_DETAIL_CODES.has(code) && typeof details === "object" && details !== null && !Array.isArray(details) ? (details as Record<string, unknown>) : undefined;
 }
 
-/** `details.keys` dos erros `unknown_ticket_keys` e `ticket_has_open_delivery_dependencies` (ADR 0068): só a lista de textos conta, o resto é ignorado. */
+/** Erros que trazem `details.keys`: chaves citadas que não existem, e as dependências abertas que seguram a conclusão (ADR 0068 e ADR 0073). */
+const KEYS_CODES = new Set(["unknown_ticket_keys", "ticket_has_open_delivery_dependencies", "ticket_started_early_has_open_dependencies"]);
+/** `details.keys` dos erros de `KEYS_CODES`: só a lista de textos conta, o resto é ignorado. */
 function unknownKeysOf(code: string, details: unknown): string[] | undefined {
-  if ((code !== "unknown_ticket_keys" && code !== "ticket_has_open_delivery_dependencies") || typeof details !== "object" || details === null) return undefined;
+  if (!KEYS_CODES.has(code) || typeof details !== "object" || details === null) return undefined;
   const keys = (details as { keys?: unknown }).keys;
   return Array.isArray(keys) && keys.every((key) => typeof key === "string") ? (keys as string[]) : undefined;
 }
@@ -945,6 +963,10 @@ export function createApiClient({ getToken, fetch: fetchImpl, actAsId = null }: 
     markTicketImpediment: (id: string, reason: string) => request("PUT", `${ticket(id)}/impediment`, ticketDetailSchema, { reason }),
     /** Limpa o impedimento; sem impedimento, nada muda. */
     clearTicketImpediment: (id: string) => request("DELETE", `${ticket(id)}/impediment`, ticketDetailSchema),
+    /** Marca o ticket como adiantável (ADR 0073), com o motivo opcional; marcar desfaz o veto. */
+    markTicketEarlyStart: (id: string, reason?: string | null) => request("PUT", `${ticket(id)}/early-start`, ticketDetailSchema, { reason: reason ?? null }),
+    /** Tira a marca de adiantável; tirada por uma pessoa, cria o veto. Sem marca, nada muda. */
+    clearTicketEarlyStart: (id: string) => request("DELETE", `${ticket(id)}/early-start`, ticketDetailSchema),
     removeTicketDependency: (id: string, ticketId: string) =>
       request("DELETE", `${ticket(id)}/dependencies/${ticketId}`, null),
     /** Tira a relação "Relacionado a" entre os dois tickets (ADR 0061, fatia 3); `related_not_found` se ela não existe. */

@@ -11,6 +11,7 @@
   "legend": {
     "title": "Situações",
     "hint": "O ramo mostra a situação mais preocupante que há abaixo dele.",
+    "early": "Contorno duplo: adiantável (✦ marcado pelo MCP)",
     "parentCounts": "Pai: tickets · prontos · livres",
     "waitsFor": "Seta que chega: o que ele espera",
     "unlocks": "Seta que sai: o que ele libera",
@@ -53,6 +54,7 @@
   "status": {
     "blocked": "Bloqueado",
     "free": "Livre",
+    "early": "Adiantável",
     "next": "Próximo",
     "waiting": "Esperando",
     "todo": "A fazer",
@@ -127,6 +129,9 @@
     "free_other": "{{count}} livres"
   },
   "enabler": "Abre os irmãos",
+  "earlyStart": {
+    "viaMcp": "Marcado como adiantável pelo MCP"
+  },
   "exploded": {
     "switch": "Visão do projeto",
     "map": "Mapa",

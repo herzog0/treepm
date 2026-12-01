@@ -31,6 +31,8 @@ type RawRow = {
   due_date: string | null;
   blocked: boolean;
   place: string | null;
+  early_start_via_mcp: boolean | null;
+  early_start_vetoed: boolean;
 };
 
 /** O ticket `x` tem lugar na fila: aberto, sem filho que não seja ideia, fora de ideia (precisa do CTE `idea_tree`, com a coluna `id`). */
@@ -50,7 +52,8 @@ const hasOpenStartSql = (x: string) => Prisma.sql`exists (
 
 /**
  * O lugar na fila (ADR 0068, seção 4) do ticket `t` da consulta, como expressão SQL: nulo para quem não tem lugar (finalizado, com filho
- * que não é ideia, ou numa ideia); `free` sem dependência "para começar" aberta; `next` quando todo alvo aberto é ele mesmo livre (tem
+ * que não é ideia, ou numa ideia); `free` sem dependência "para começar" aberta; `early` com espera e com a marca de adiantável (ADR
+ * 0073: `t.early_start_at`); `next` quando todo alvo aberto é ele mesmo livre (tem
  * lugar e nenhuma dependência para começar aberta: alvo pai ou ideia NÃO conta como livre, decisão da revisão 1); `waiting` nos demais.
  * Precisa, no `with recursive` da consulta, de um CTE `idea_tree` com o `id` de cada ticket numa ideia que a expressão pode olhar (`t` e os
  * alvos abertos de `t`): a lista (`readSummaryRows`) desce das raízes de ideia do projeto; o ramo de um ticket (`readBranchOf`, o
@@ -64,6 +67,7 @@ const QUEUE_PLACE_SQL = Prisma.sql`
           select 1 from ticket_relations r join tickets d on d.org_id = r.org_id and d.id = r.to_ticket_id
           where r.org_id = t.org_id and r.from_ticket_id = t.id and r.kind = 'depends_on' and r.need = 'start' and d.status not in ('done', 'cancelled')
         ) then 'free'
+        when t.early_start_at is not null then 'early'
         when not exists (
           select 1 from ticket_relations r join tickets d on d.org_id = r.org_id and d.id = r.to_ticket_id
           where r.org_id = t.org_id and r.from_ticket_id = t.id and r.kind = 'depends_on' and r.need = 'start' and d.status not in ('done', 'cancelled')
@@ -94,7 +98,8 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
              agent_work_started_at, agent_work_until, agent_work_note, priority,
              to_char(due_date, 'YYYY-MM-DD') as due_date,
              (impediment_reason is not null and status not in ('done', 'cancelled')) as blocked,
-             ${QUEUE_PLACE_SQL} as place
+             ${QUEUE_PLACE_SQL} as place,
+             early_start_via_mcp, early_start_veto_at is not null as early_start_vetoed
       from tickets t where project_id = ${projectId}::uuid order by number asc`,
     tx.$queryRaw<{ ticket_id: string; person_id: string }[]>`
       select a.ticket_id, a.person_id from ticket_assignees a
@@ -125,6 +130,8 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
     dueDate: row.due_date,
     blocked: row.blocked,
     place: placeOf(row.place),
+    earlyStartViaMcp: row.early_start_via_mcp,
+    earlyStartVetoed: row.early_start_vetoed,
     labels: labels.get(row.id) ?? [],
   }));
 }
@@ -132,7 +139,8 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
 export type IdeaRoot = { id: string; number: number; stage: IdeaStage };
 /** O ancestral mais próximo (ele incluído) com prioridade diferente de 0 (ADR 0047); `null` quando a cadeia toda é 0. */
 export type PrioritySource = { id: string; number: number; value: number };
-export type TicketBranch = { progress: TicketProgress | null; ideaRoot: IdeaRoot | null; prioritySource: PrioritySource | null; place: QueuePlace | null };
+/** `early`: a marca de adiantável do próprio ticket (ADR 0073), crua (`mcp`, `person` ou nula; aparece só com o lugar `early`) e o veto. */
+export type TicketBranch = { progress: TicketProgress | null; ideaRoot: IdeaRoot | null; prioritySource: PrioritySource | null; place: QueuePlace | null; early: { mark: "mcp" | "person" | null; vetoed: boolean } };
 
 /**
  * O ramo de cada ticket de `ids` numa consulta só (um único instantâneo do banco, então progresso e ideia nunca discordam entre si):
@@ -153,7 +161,7 @@ export async function readBranchOf(tx: TenantClient, scope: TicketScope, ids: re
   const result = new Map<string, TicketBranch>();
   if (ids.length === 0) return result;
   const rows = await tx.$queryRaw<
-    { origin: string; done: bigint | null; total: bigint | null; excluded: bigint | null; ideas: bigint | null; root_id: string | null; root_number: number | null; root_stage: string | null; prio_id: string | null; prio_number: number | null; prio_value: number | null; place: string | null }[]
+    { origin: string; done: bigint | null; total: bigint | null; excluded: bigint | null; ideas: bigint | null; root_id: string | null; root_number: number | null; root_stage: string | null; prio_id: string | null; prio_number: number | null; prio_value: number | null; place: string | null; early_via_mcp: boolean | null; early_vetoed: boolean }[]
   >`
     with recursive
     base as (select org_id, project_id, id from tickets where org_id = ${scope.orgId} and project_id = ${scope.projectId}::uuid and id = any(${[...new Set(ids)]}::uuid[])),
@@ -204,7 +212,9 @@ export async function readBranchOf(tx: TenantClient, scope: TicketScope, ids: re
            c.ideas,
            r.id as root_id, r.number as root_number, r.idea_stage as root_stage,
            pr.id as prio_id, pr.number as prio_number, pr.priority as prio_value,
-           ${QUEUE_PLACE_SQL} as place
+           ${QUEUE_PLACE_SQL} as place,
+           case when t.early_start_at is null then null else t.early_start_via_mcp end as early_via_mcp,
+           t.early_start_veto_at is not null as early_vetoed
     from base s join tickets t on t.org_id = s.org_id and t.project_id = s.project_id and t.id = s.id
       left join counts c on c.origin = s.id left join roots r on r.origin = s.id left join prio pr on pr.origin = s.id`;
   for (const row of rows) {
@@ -213,6 +223,7 @@ export async function readBranchOf(tx: TenantClient, scope: TicketScope, ids: re
       ideaRoot: row.root_id === null ? null : { id: row.root_id, number: row.root_number as number, stage: ideaStageSchema.parse(row.root_stage) },
       prioritySource: row.prio_id === null ? null : { id: row.prio_id, number: row.prio_number as number, value: row.prio_value as number },
       place: placeOf(row.place),
+      early: { mark: row.early_via_mcp === null ? null : row.early_via_mcp ? "mcp" : "person", vetoed: row.early_vetoed },
     });
   }
   return result;
