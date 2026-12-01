@@ -173,7 +173,9 @@ type Closed = Entry<"status_changed">["from"] | Entry<"contribution_status_chang
  * O que um campo do histórico pode ser: texto que passou pelo limpador, chave ou data conferidas, enum, pessoa por `person-name.ts`,
  * número, booleano ou nulo. Texto cru (`string`) não cabe aqui: um campo novo de texto livre não compila sem passar pelo limpador.
  */
-export type HistoryValue = CleanText | CleanText[] | TicketKey | IsoDate | DueDay | Closed | ActivityEntry["type"] | Ref | LinearRef | LinearChangeOut[] | boolean | number | null | undefined;
+export type HistoryValue = CleanText | CleanText[] | TicketKey | IsoDate | DueDay | Closed | ActivityEntry["type"] | Ref | LinearRef | LinearChangeOut[] | EarlyStartCause | boolean | number | null | undefined;
+/** Por que a marca de adiantável saiu (ADR 0073): um valor fechado, não texto. */
+type EarlyStartCause = "removed" | "dependency" | "finished" | "child";
 /** Quem fez no Linear sem ser pessoa do TreePM: sem id, o nome por `person-name.ts` com "(Linear)". */
 type LinearRef = ReturnType<typeof mcpLinearAuthorRef>;
 /** Os tipos de coluna que o Linear documenta; fora deles o tipo sai nulo. */
@@ -262,6 +264,9 @@ export const HISTORY_FIELDS: FieldsOf = {
   // O impedimento (ADR 0068): só o fato e se foi automático; o motivo não está no histórico.
   impediment_marked: () => ({}),
   impediment_cleared: (entry) => ({ automatic: entry.automatic === true }),
+  // A marca de adiantável (ADR 0073): só o fato e, ao sair, por quê; o motivo não está no histórico.
+  early_start_marked: () => ({}),
+  early_start_cleared: (entry) => ({ cause: entry.cause, automatic: entry.automatic === true }),
   dependency_removed: (entry, c) => ({ ticket: c.ticket(entry.ticket) }),
   related_removed: (entry, c) => ({ ticket: c.ticket(entry.ticket) }),
   summary_updated: (entry) => ({ source: entry.source }),

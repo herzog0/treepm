@@ -1,7 +1,7 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
 import { agentWorkIsValid, descriptionExcerpt, effectivePriorities, emptyQueueReason, searchTickets, utcToday, workQueue } from "@treepm/domain";
-import type { EmptyQueueReason, TicketStatus, WorkTicket } from "@treepm/domain";
+import type { EmptyQueueReason, QueuePlace, TicketStatus, WorkTicket } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import { ACCESS_TOKEN_CLOCK } from "../access-tokens/clock.js";
 import type { AccessTokenClock } from "../access-tokens/clock.js";
@@ -31,7 +31,7 @@ export const WORK_QUEUE_DEFAULT_LIMIT = 20;
 export const WORK_QUEUE_MAX_LIMIT = 50;
 
 /** Um ticket da fila: o resumo de sempre mais o caminho (do topo até o pai, só chave e título). */
-export type QueueTicket = QueryTicketSummary & { path: { key: string; title: string }[] };
+export type QueueTicket = QueryTicketSummary & { path: { key: string; title: string }[]; place: QueuePlace | null };
 export type QueryWorkQueue = { tickets: QueueTicket[]; total: number; truncated: boolean; emptyReason: EmptyQueueReason | null };
 
 /** `assignedTo`: só os tickets atribuídos a esta pessoa (o servidor aplica o filtro; nenhum dado de pessoa sai na resposta). */
@@ -54,7 +54,9 @@ const SUMMARY_SELECT = { id: true, number: true, title: true, description: true,
 /** Como cada ticket do projeto aparece em relação às ideias, por id (uma consulta para o projeto todo, nunca uma por ticket). */
 type IdeaMap = ReadonlyMap<string, QueryIdea>;
 /** O que cada resumo precisa além da própria linha: a situação de ideia, a prioridade que vale (ADR 0047) e as etiquetas (ADR 0065), por id. */
-type Annex = { ideas: IdeaMap; effective: ReadonlyMap<string, number>; labels: ReadonlyMap<string, LabelView[]> };
+/** A marca de adiantável de um ticket (ADR 0073): adiantável agora (com a origem) e o veto. Ausente = nenhum dos dois. */
+type EarlyFact = { early: "mcp" | "person" | null; vetoed: boolean };
+type Annex = { ideas: IdeaMap; effective: ReadonlyMap<string, number>; labels: ReadonlyMap<string, LabelView[]>; early: ReadonlyMap<string, EarlyFact> };
 const RELATED_ORDER = { number: "asc" } as const;
 
 function clamp(value: number | undefined, fallback: number, max: number): number {
@@ -84,8 +86,31 @@ export class ProjectQueryService {
    * pai. Ticket comum não entra. Não lê o projeto inteiro: o custo é a profundidade dos tickets pedidos.
    */
   private async annexOf(tx: TenantClient, scope: TicketScope, ids: readonly string[]): Promise<Annex> {
-    const [ideas, effective, labels] = await Promise.all([this.ideasOf(tx, scope, ids), readEffectivePriorities(tx, scope, ids), labelsByTicket(tx, { ticketIds: ids })]);
-    return { ideas, effective, labels };
+    const [ideas, effective, labels, early] = await Promise.all([this.ideasOf(tx, scope, ids), readEffectivePriorities(tx, scope, ids), labelsByTicket(tx, { ticketIds: ids }), this.earlyOf(tx, scope, ids)]);
+    return { ideas, effective, labels, early };
+  }
+
+  /**
+   * A marca de adiantável (ADR 0073) dos tickets de `ids` que têm marca ou veto, numa consulta. "Adiantável agora" é a regra do lugar
+   * `early` (`QUEUE_PLACE_SQL`): aberto, sem filho que não é ideia, com dependência "para começar" aberta e com a marca; quem está numa
+   * ideia sai em `summary` (a ideia vem no anexo).
+   */
+  private async earlyOf(tx: TenantClient, scope: TicketScope, ids: readonly string[]): Promise<Map<string, EarlyFact>> {
+    const out = new Map<string, EarlyFact>();
+    if (ids.length === 0) return out;
+    const rows = await tx.$queryRaw<{ id: string; via_mcp: boolean | null; early: boolean; vetoed: boolean }[]>`
+      select t.id, t.early_start_via_mcp as via_mcp, t.early_start_veto_at is not null as vetoed,
+             (t.early_start_at is not null and t.status not in ('done', 'cancelled')
+              and not exists (select 1 from tickets c where c.org_id = t.org_id and c.project_id = t.project_id and c.parent_id = t.id and c.idea_stage is null)
+              and exists (
+                select 1 from ticket_relations r join tickets d on d.org_id = r.org_id and d.id = r.to_ticket_id
+                where r.org_id = t.org_id and r.from_ticket_id = t.id and r.kind = 'depends_on' and r.need = 'start' and d.status not in ('done', 'cancelled')
+              )) as early
+      from tickets t
+      where t.org_id = ${scope.orgId} and t.project_id = ${scope.projectId}::uuid and t.id = any(${[...new Set(ids)]}::uuid[])
+        and (t.early_start_at is not null or t.early_start_veto_at is not null)`;
+    for (const row of rows) out.set(row.id, { early: row.early ? (row.via_mcp ? "mcp" : "person") : null, vetoed: row.vetoed });
+    return out;
   }
 
   private async ideasOf(tx: TenantClient, scope: TicketScope, ids: readonly string[]): Promise<IdeaMap> {
@@ -352,6 +377,10 @@ export class ProjectQueryService {
         effectivePriority: effective.get(id)?.value ?? 0,
         dueDate: row.dueDate ?? null,
         labels: row.labels ?? [],
+        // A fila só tem livres e adiantáveis (ADR 0073); o lugar vai em cada item para o agente saber o que está pegando.
+        earlyStart: row.place === "early" ? (row.earlyStartViaMcp ? "mcp" : "person") : null,
+        earlyStartVetoed: row.earlyStartVetoed === true,
+        place: row.place ?? null,
         path,
       };
     });
@@ -395,6 +424,8 @@ export class ProjectQueryService {
       effectivePriority: annex.effective.get(row.id) ?? row.priority ?? 0,
       dueDate: typeof row.dueDate === "string" ? row.dueDate : dueDateText(row.dueDate),
       labels: annex.labels.get(row.id) ?? [],
+      earlyStart: annex.ideas.has(row.id) ? null : (annex.early.get(row.id)?.early ?? null),
+      earlyStartVetoed: annex.early.get(row.id)?.vetoed ?? false,
       id: row.id,
       key: `${projectKey}-${row.number}`,
       number: row.number,

@@ -13,7 +13,7 @@ import type { Who } from "./world.js";
 // ADR 0043, fatia 2: MCP com escrita (alcance do token, chave da organização, três ferramentas, limites, autoria).
 const h = useMcpHarness();
 const priv = () => h.world().projects.priv;
-const WRITE_TOOLS = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment"];
+const WRITE_TOOLS = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment", "mark_early_start", "clear_early_start"];
 
 async function writeOn(on = true, org = ORG): Promise<void> {
   await h.pool.query("update organizations set mcp_write_enabled = $2 where org_id = $1", [org, on]);

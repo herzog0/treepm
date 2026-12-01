@@ -66,6 +66,8 @@ export type TicketRow = {
   place?: QueuePlace | null;
   /** A marca de adiantável veio pelo MCP (ADR 0073); só aparece no resumo com o lugar `early`. Ausente = não. */
   earlyStartViaMcp?: boolean | null;
+  /** Uma pessoa tirou a marca de adiantável (ADR 0073); só a fila do MCP lê. Ausente = não. */
+  earlyStartVetoed?: boolean;
   /** Etiquetas (ADR 0065), já na ordem de saída; ausente = nenhuma (o ticket recém-criado ou importado nasce sem etiqueta). */
   labels?: LabelView[];
 };

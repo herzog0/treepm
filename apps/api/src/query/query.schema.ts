@@ -38,6 +38,13 @@ export const querySummarySchema = z.strictObject({
    * provedor de IA (o assistente só repassa os campos de `brief`) e o MCP escolhe campo a campo (nada de espalhar este resumo).
    */
   labels: z.array(z.strictObject({ id: z.string(), name: z.string(), color: labelColorSchema })),
+  /**
+   * A marca de adiantável (ADR 0073), só como fato: `mcp` ou `person` (quem marcou: um agente pelo MCP ou uma pessoa) quando o ticket é
+   * adiantável agora (lugar `early`); nulo nos outros. O motivo não sai por aqui.
+   */
+  earlyStart: z.enum(["mcp", "person"]).nullable(),
+  /** Uma pessoa tirou a marca de adiantável (ADR 0073, seção 3): a IA não marca de novo. */
+  earlyStartVetoed: z.boolean(),
 });
 export type QueryTicketSummary = z.infer<typeof querySummarySchema>;
 

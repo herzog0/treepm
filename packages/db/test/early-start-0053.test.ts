@@ -1,4 +1,4 @@
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPrisma, asTenant, ownerPool, seedOrg } from "./helpers.js";
 import type { Ids } from "./helpers.js";

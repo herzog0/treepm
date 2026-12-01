@@ -32,6 +32,7 @@ type RawRow = {
   blocked: boolean;
   place: string | null;
   early_start_via_mcp: boolean | null;
+  early_start_vetoed: boolean;
 };
 
 /** O ticket `x` tem lugar na fila: aberto, sem filho que não seja ideia, fora de ideia (precisa do CTE `idea_tree`, com a coluna `id`). */
@@ -98,7 +99,7 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
              to_char(due_date, 'YYYY-MM-DD') as due_date,
              (impediment_reason is not null and status not in ('done', 'cancelled')) as blocked,
              ${QUEUE_PLACE_SQL} as place,
-             early_start_via_mcp
+             early_start_via_mcp, early_start_veto_at is not null as early_start_vetoed
       from tickets t where project_id = ${projectId}::uuid order by number asc`,
     tx.$queryRaw<{ ticket_id: string; person_id: string }[]>`
       select a.ticket_id, a.person_id from ticket_assignees a
@@ -130,6 +131,7 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
     blocked: row.blocked,
     place: placeOf(row.place),
     earlyStartViaMcp: row.early_start_via_mcp,
+    earlyStartVetoed: row.early_start_vetoed,
     labels: labels.get(row.id) ?? [],
   }));
 }
