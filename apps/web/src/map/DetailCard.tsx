@@ -6,6 +6,7 @@ import { toUpper } from "../i18n/format.js";
 import type { Language } from "../i18n/languages.js";
 import { stripMarkdown } from "../ticket/description/excerpt.js";
 import { AgentWorkMark } from "./agentWork.js";
+import { EarlyStartAiMark, EarlyStartMark } from "./earlyStart.js";
 import { useMapDetailData } from "./detail.js";
 import type { LeafStatusCounts } from "./detail.js";
 import type { MapNode } from "./items.js";
@@ -100,6 +101,7 @@ export function DetailCard({ node, childCount }: { node: MapNode; childCount: nu
   return (
     <span className="node-detail">
       {ticket?.agentWork && <AgentWorkMark agentWork={ticket.agentWork} />}
+      {node.earlyStart && <EarlyStartMark />}
       <span className="node-detail-top">
         <span className="spatial-key">{node.key ?? t("organizationKey")}</span>
         {more && <span className="node-detail-count">{more}</span>}
@@ -108,6 +110,7 @@ export function DetailCard({ node, childCount }: { node: MapNode; childCount: nu
       {ticket && (
         <span className="node-detail-state">
           <TicketMark ticket={ticket} discarded={node.ideaDiscarded} />
+          {node.earlyStart?.viaMcp === true && <EarlyStartAiMark />}
           <span>{cardStateText(t, ticket, { withIdeas: true, counts: node.counts })}</span>
         </span>
       )}

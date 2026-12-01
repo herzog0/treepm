@@ -46,6 +46,7 @@ import "../demo/Demo.css";
 import "./map.css";
 import "./status-mark.css";
 import "./agent-work.css";
+import "./early-start.css";
 import "../assistant/assistant.css";
 import type { CommandRequest } from "./commandRequest.js";
 
@@ -562,6 +563,7 @@ function MapView({ client, me, projects, people, ticketsByProject, onChanged, on
         total={play.steps.length}
         person={playTurn === null ? null : { name: people.find((person) => person.id === playTurn.personId)?.displayName ?? "—", position: playTurn.position, total: playTurn.total }}
         ticket={playStepTicket === undefined ? null : { key: playStepTicket.key, title: playStepTicket.title }}
+        group={play.template === "next_to_work" && playStepTicket?.place === "early" ? "early" : null}
         onPrevious={() => goToStep(play.index - 1)}
         onNext={() => goToStep(play.index + 1)}
         onRestart={restartPlay}

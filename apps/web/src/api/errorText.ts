@@ -17,6 +17,7 @@ const KNOWN_CODES = new Set([
   "linear_destination_invalid", "linear_run_finished", "step_failed", "step_too_slow",
   "linear_nothing_to_categorize", "linear_categorize_open", "linear_import_in_progress",
   "label_limit_ticket", "label_limit_project", "label_name_taken", "label_name_invalid", "label_not_found", "ticket_finished",
+  "early_start_not_waiting",
 ] as const);
 type KnownCode = typeof KNOWN_CODES extends Set<infer C> ? C : never;
 
@@ -37,6 +38,7 @@ export function describeApiError(translate: TFunction<any>, error: ApiError, act
   if (action === "remove" && error.code === "ticket_has_children") return t("api:errors.removeTicketWithItems");
   if (error.code === "unknown_ticket_keys") return t("api:errors.code.unknown_ticket_keys", { keys: (error.keys ?? []).join(", ") });
   if (error.code === "ticket_has_open_delivery_dependencies") return t("api:errors.code.ticket_has_open_delivery_dependencies", { keys: (error.keys ?? []).join(", ") });
+  if (error.code === "ticket_started_early_has_open_dependencies") return t("api:errors.code.ticket_started_early_has_open_dependencies", { keys: (error.keys ?? []).join(", ") });
   if (error.code === "linear_rate_limited") return t("api:errors.code.linear_rate_limited", { seconds: String(retryAfterOf(error)) });
   if (error.code !== undefined && KNOWN_CODES.has(error.code as KnownCode)) return t(`api:errors.code.${error.code}`);
   return t(`api:errors.kind.${error.kind}`);

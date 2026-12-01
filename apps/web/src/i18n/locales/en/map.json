@@ -11,6 +11,7 @@
   "legend": {
     "title": "Statuses",
     "hint": "A branch shows the most worrying status below it.",
+    "early": "Double outline: can start early (✦ marked through MCP)",
     "parentCounts": "Parent: tickets · done · free",
     "waitsFor": "Incoming arrow: what it waits for",
     "unlocks": "Outgoing arrow: what it unlocks",
@@ -45,6 +46,7 @@
   "status": {
     "blocked": "Blocked",
     "free": "Free",
+    "early": "Can start early",
     "next": "Next",
     "waiting": "Waiting",
     "todo": "To do",
@@ -103,6 +105,9 @@
     "free_other": "{{count}} free"
   },
   "enabler": "Opens its siblings",
+  "earlyStart": {
+    "viaMcp": "Marked as can start early through MCP"
+  },
   "exploded": {
     "switch": "Project view",
     "map": "Map",

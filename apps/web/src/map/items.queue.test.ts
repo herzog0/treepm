@@ -123,3 +123,30 @@ describe("os três números do pai (ADR 0069, seção 4)", () => {
     expect(node(items, "raiz").counts).toBeUndefined();
   });
 });
+
+describe("adiantável (ADR 0073, seção 6)", () => {
+  it("tem a cor do livre e a marca do contorno, com ✦ quando veio pelo MCP; começado, mostra só a situação dele", () => {
+    const items = build([
+      ticket("a", { place: "early" }),
+      ticket("b", { place: "early", earlyStartViaMcp: true }),
+      ticket("c", { place: "waiting" }),
+      ticket("d", { status: "in_progress", place: "early" }),
+    ]);
+    expect(node(items, "a").color).toBe(SITUATION_COLORS.free);
+    expect(node(items, "a").earlyStart).toEqual({ viaMcp: false });
+    expect(node(items, "b").earlyStart).toEqual({ viaMcp: true });
+    expect(node(items, "c").earlyStart).toBeUndefined();
+    expect(node(items, "d").color).toBe(SITUATION_COLORS.in_progress);
+    expect(node(items, "d").earlyStart).toBeUndefined();
+  });
+
+  it("o pai conta o adiantável como trabalho, mas não entre os livres", () => {
+    const items = build([
+      ticket("p1", { progress: { done: 0, total: 2, excluded: 0 } }),
+      ticket("a", { parentId: "p1", place: "early" }),
+      ticket("b", { parentId: "p1", place: "waiting" }),
+    ]);
+    expect(node(items, "p1").color).toBe(SITUATION_COLORS.free);
+    expect(node(items, "p1").counts).toEqual({ tickets: 2, done: 0, free: 0 });
+  });
+});

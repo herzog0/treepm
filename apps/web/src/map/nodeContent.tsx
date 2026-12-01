@@ -5,6 +5,7 @@ import type { MapNode } from "./items.js";
 import { DetailCard } from "./DetailCard.js";
 import { useIsDetail } from "./detail.js";
 import { AgentWorkMark } from "./agentWork.js";
+import { EarlyStartAiMark, EarlyStartMark } from "./earlyStart.js";
 import { CANCELLED_COLOR } from "./situation.js";
 import { TicketMark, cardStateText, subtreeShortText, subtreeText } from "./ticketState.js";
 
@@ -39,10 +40,12 @@ function CardContent({ context }: { context: SpatialNodeContent<MapNode> }) {
   // ficam na dica do ponteiro, sem texto.
   if (lod === "dot") {
     const working = node.ticket?.agentWork ? <AgentWorkMark agentWork={node.ticket.agentWork} /> : null;
-    if (!node.counts) return working;
+    const early = node.earlyStart && <EarlyStartMark />;
+    if (!node.counts) return early ? <>{working}{early}</> : working;
     return (
       <>
         {working}
+        {early}
         <span className="node-dot-hint" title={subtreeText(t, node.counts)} />
       </>
     );
@@ -66,13 +69,18 @@ function CardContent({ context }: { context: SpatialNodeContent<MapNode> }) {
     </span>
   );
 
+  // Adiantável (ADR 0073): o contorno próprio em todos os níveis e, quando a marca veio pelo MCP, o ✦ ao lado do marcador.
+  const early = node.earlyStart && <EarlyStartMark />;
+  const earlyAi = node.earlyStart?.viaMcp === true && <EarlyStartAiMark />;
   const enablerMark = node.enabler === true && <span className="node-enabler" style={ink}>{t("enabler")}</span>;
 
   if (lod === "chip") {
     return (
       <>
         {working}
+        {early}
         {ticket && <TicketMark ticket={ticket} discarded={node.ideaDiscarded} />}
+        {earlyAi}
         <strong style={ink}>{node.label}</strong>
         {node.enabler === true && <span className="node-enabler" title={t("enabler")} />}
         {shortCounts}
@@ -83,6 +91,7 @@ function CardContent({ context }: { context: SpatialNodeContent<MapNode> }) {
   return (
     <>
       {working}
+      {early}
       {lod === "compact" && shortCounts ? (
         // No compacto pequeno o card corta as linhas de baixo: os números do pai ficam na de cima, ao lado da chave (ADR 0069).
         <span className="node-key-row">
@@ -96,6 +105,7 @@ function CardContent({ context }: { context: SpatialNodeContent<MapNode> }) {
       {ticket && (
         <span className="node-state" style={ink}>
           <TicketMark ticket={ticket} discarded={node.ideaDiscarded} />
+          {earlyAi}
           {lod === "full" && <span className={node.counts ? "node-counts-long" : undefined}>{cardStateText(t, ticket, { counts: node.counts })}</span>}
           {/* No compacto a linha do marcador tem espaço; abaixo dela o card corta (ADR 0069). */}
           {lod === "compact" && enablerMark}

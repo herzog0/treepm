@@ -1015,7 +1015,7 @@ export function makeClient(data: FakeData = {}): ApiClient {
     "createTeam", "renameTeam", "removeTeam", "putTeamMember", "removeTeamMember",
     "createArea", "renameArea", "removeArea", "getProject", "createProject", "updateProject",
     "putProjectMember", "removeProjectMember", "putProjectTeam", "removeProjectTeam",
-    "getTicket", "endAgentWork", "createTicket", "updateTicket", "removeTicket", "listIdeas", "putIdeaStage", "acceptIdea", "discardIdea", "makeIdea", "putTicketAssignee", "removeTicketAssignee", "addTicketDependency", "removeTicketDependency", "removeTicketRelated", "markTicketImpediment", "clearTicketImpediment",
+    "getTicket", "endAgentWork", "createTicket", "updateTicket", "removeTicket", "listIdeas", "putIdeaStage", "acceptIdea", "discardIdea", "makeIdea", "putTicketAssignee", "removeTicketAssignee", "addTicketDependency", "removeTicketDependency", "removeTicketRelated", "markTicketImpediment", "clearTicketImpediment", "markTicketEarlyStart", "clearTicketEarlyStart",
     "importTickets", "openConversation", "sendConversationMessage", "updateConversationDraft", "findPlacement", "getPlacementDecision", "getElaboration",
     "createTicketFromConversation", "listConversations", "getConversation", "removeConversation", "getConversationPreview",
     ...GITHUB_NAMES,
@@ -1088,7 +1088,7 @@ export function makeTreeClient(data: FakeData = {}): ApiClient {
     // (filho que não é ideia), ideia e finalizado não têm; o resto é livre. O falso não guarda dependências: "próximo" ou "esperando"
     // dito pelo teste fica enquanto o ticket tem lugar.
     const finished = entry.status === "done" || entry.status === "cancelled";
-    const place = below.length > 0 || idea !== null || finished ? null : entry.place === "next" || entry.place === "waiting" ? entry.place : "free";
+    const place = below.length > 0 || idea !== null || finished ? null : entry.place === "early" || entry.place === "next" || entry.place === "waiting" ? entry.place : "free";
     if (below.length === 0 && ideas === 0) return { ...entry, idea, place, progress: null };
     const excluded = below.filter((item) => item.status === "cancelled").length;
     return { ...entry, idea, place, progress: { done: below.filter((item) => item.status === "done").length, total: below.length - excluded, excluded, ...(ideas > 0 ? { ideas } : {}) } };

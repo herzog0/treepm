@@ -86,7 +86,9 @@
       "label_name_invalid": "The label name can't be empty or too long.",
       "label_not_found": "This label no longer exists. The list has been refreshed.",
       "ticket_has_open_delivery_dependencies": "This ticket can only be done when {{keys}} is done.",
-      "ticket_finished": "A done or cancelled ticket cannot get an impediment."
+      "ticket_finished": "A done or cancelled ticket cannot get an impediment.",
+      "ticket_started_early_has_open_dependencies": "This ticket was started early and can only be done when {{keys}} is done.",
+      "early_start_not_waiting": "Only a ticket that waits for another one to start can be marked as can start early."
     },
     "kind": {
       "unauthenticated": "Your session has expired. Sign in again.",

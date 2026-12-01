@@ -40,12 +40,14 @@ const HEADLINE_KEYS = 8;
  * O tom do card, numa paleta só desta visão: livre e próximo nas cores fortes; esperando num neutro calmo; em andamento, em revisão,
  * concluído e bloqueado em tons calmos que guardam o sentido (os tokens `--tp-tree-*` de `theme.css`).
  */
-export type CardTone = "free" | "next" | "waiting" | "doing" | "review" | "done" | "cancelled" | "blocked";
+export type CardTone = "free" | "early" | "next" | "waiting" | "doing" | "review" | "done" | "cancelled" | "blocked";
 export function cardTone(ticket: Pick<TicketSummary, "status" | "blocked">, place: ExplodedNode["place"]): CardTone {
   if (ticket.status === "done") return "done";
   if (ticket.status === "cancelled") return "cancelled";
   if (ticket.blocked === true) return "blocked";
   if (place === "free") return "free";
+  // Adiantável (ADR 0073): a cor do livre com o contorno próprio (`exploded.css`); só no "a fazer", como o mapa.
+  if (place === "early" && ticket.status === "todo") return "early";
   if (place === "next") return "next";
   if (ticket.status === "in_progress") return "doing";
   if (ticket.status === "in_review") return "review";
@@ -72,6 +74,8 @@ export function ExplodedTree({ tickets, focus, selectedId, onSelect, onClearSele
       ideaStage: ticket.idea?.root === true ? ticket.idea.stage : null,
       number: ticket.number,
       priority: ticket.priority ?? 0,
+      // A marca de adiantável (ADR 0073): o servidor só dá `early` a quem tem a marca e espera aberta; a árvore refaz o lugar com ela.
+      earlyStart: ticket.place === "early",
     }));
     return explodedTree(orderNodes, edges, focus.ticketId);
   }, [tickets, edges, focus.ticketId]);
@@ -316,6 +320,7 @@ const TreeCard = memo(function TreeCard({ node, box, ticket, parentCode, parentT
           <span className="exploded-card-code">
             <b>{text.code}</b>
             {(ticket.status === "in_progress" || ticket.status === "in_review") && <i className="exploded-card-dot" aria-hidden="true" />}
+            {node.place === "early" && ticket.earlyStartViaMcp === true && <span className="exploded-card-ai" aria-hidden="true" title={t("earlyStart.viaMcp")}>✦</span>}
             {node.inside > 0 && <span className="exploded-card-inside">{t("exploded.insideShort", { count: node.inside })}</span>}
             {parentCode !== null && <span className="exploded-card-parent">{parentCode}</span>}
           </span>

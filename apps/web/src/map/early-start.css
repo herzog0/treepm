@@ -1,0 +1,21 @@
+/*
+ * Contorno do adiantável (ADR 0073, seção 6). `.node-early-start` é uma marca sem tamanho dentro do card (veja `earlyStart.tsx`); o
+ * contorno é o `.early-start-frame` que a marca põe como filho do `.spatial-card-visual`: um quadro contínuo, fino, por dentro da borda,
+ * na cor do nó (no modo "Cores", na do fundo). O card fica com a cor do livre e ganha a moldura dupla; tracejado é do cancelado, o tracejado que anda é do trabalho
+ * pela IA (por fora do card) e o `outline` do card é da seleção.
+ */
+.org-map .node-early-start { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.org-map .early-start-frame {
+  position: absolute;
+  z-index: 2;
+  inset: 3px;
+  border: 1.5px solid var(--spatial-color, var(--tp-free));
+  border-radius: calc(1px + 8px * var(--spatial-reveal, 1));
+  pointer-events: none;
+}
+/* No modo "Cores" o card é da cor do nó inteira: o quadro passa para o tom do fundo, para aparecer sobre ela. */
+.org-map.is-color-mode .early-start-frame { border-color: color-mix(in srgb, var(--tp-bg) 70%, transparent); }
+/* No ponto o card é um quadrado pequeno, cheio da cor do nó: o quadro encosta na borda, no tom do fundo. */
+.org-map .spatial-lod-dot .early-start-frame { inset: 1px; border-width: 1px; border-color: color-mix(in srgb, var(--tp-bg) 70%, transparent); border-radius: 1px; }
+/* O ✦ da marca que veio pelo MCP, na tinta do card. */
+.org-map .node-early-start-ai { flex: none; margin-left: 4px; font-size: 0.95em; line-height: 1; }

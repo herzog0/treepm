@@ -32,6 +32,7 @@
     }
   },
   "bar": {
+    "groupEarly": "Can start early",
     "label": "Play bar",
     "position": "{{current}} of {{total}}",
     "person": "{{name}} · {{current}} of {{total}}",

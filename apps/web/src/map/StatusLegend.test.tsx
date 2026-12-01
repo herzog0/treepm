@@ -33,6 +33,13 @@ describe("StatusLegend (ADR 0051)", () => {
     expect(screen.getByText("Tracejada: para entregar")).toBeInTheDocument();
   });
 
+  it("explains the can-start-early contour and the ✦ (ADR 0073), outside the list of situations", async () => {
+    const user = userEvent.setup();
+    render(<StatusLegend />);
+    await user.click(screen.getByRole("button", { name: "Situações" }));
+    expect(screen.getByText("Contorno duplo: adiantável (✦ marcado pelo MCP)")).toBeInTheDocument();
+  });
+
   it("starts closed", () => {
     render(<StatusLegend />);
     expect(screen.getByRole("button", { name: "Situações" })).toHaveAttribute("aria-expanded", "false");

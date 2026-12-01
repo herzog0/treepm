@@ -56,6 +56,8 @@
 /* Lugar na fila (ADR 0069): a mesma cor do card no mapa e do marcador. */
 .ticket-place-tag { --place: var(--tp-todo); padding: 1px 6px; border: 1px solid var(--place); border-radius: var(--tp-radius-control); color: var(--place); font-size: 12px; font-weight: 600; line-height: 1.4; }
 .ticket-place-tag[data-place="free"] { --place: var(--tp-free); }
+/* Adiantável (ADR 0073): a cor do livre; o contorno próprio fica no mapa. */
+.ticket-place-tag[data-place="early"] { --place: var(--tp-free); }
 .ticket-place-tag[data-place="next"] { --place: var(--tp-next); }
 .ticket-place-tag[data-place="waiting"] { --place: var(--tp-waiting); }
 .ticket-blocked-tag { padding: 1px 6px; border: 1px solid var(--tp-blocked); border-radius: var(--tp-radius-control); color: var(--tp-blocked); font-size: 12px; font-weight: 600; line-height: 1.4; }

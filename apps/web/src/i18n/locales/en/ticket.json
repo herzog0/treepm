@@ -31,7 +31,8 @@
     "priority": "Priority",
     "dueDate": "Due date",
     "labels": "Labels",
-    "impediment": "Impediment"
+    "impediment": "Impediment",
+    "earlyStart": "Can start early"
   },
   "create": {
     "heading": "New ticket",
@@ -332,6 +333,13 @@
     "dependencyAddedDeliver_noActor": "Now depends on <ticket>{{ticket}}</ticket> to deliver",
     "dependencyNeedChanged": "<who>{{actor}}</who> changed the dependency on <ticket>{{ticket}}</ticket> from “{{from}}” to “{{to}}”",
     "dependencyNeedChanged_noActor": "The dependency on <ticket>{{ticket}}</ticket> changed from “{{from}}” to “{{to}}”",
+    "earlyStartMarked": "<who>{{actor}}</who> marked it as can start early",
+    "earlyStartMarked_noActor": "Marked as can start early",
+    "earlyStartCleared": "<who>{{actor}}</who> removed the can-start-early mark",
+    "earlyStartCleared_noActor": "The can-start-early mark was removed",
+    "earlyStartCleared_dependency": "The can-start-early mark dropped: the ticket got a new dependency to start",
+    "earlyStartCleared_finished": "The can-start-early mark was cleared when the ticket was done or cancelled",
+    "earlyStartCleared_child": "The can-start-early mark was cleared: the ticket got an item",
     "impedimentMarked": "<who>{{actor}}</who> marked an impediment",
     "impedimentMarked_noActor": "Impediment marked",
     "impedimentCleared": "<who>{{actor}}</who> cleared the impediment",
@@ -446,5 +454,14 @@
     "cancel": "Cancel",
     "clear": "Clear impediment",
     "by": "Marked by {{name}} on {{date}}"
+  },
+  "earlyStart": {
+    "mark": "Mark as can start early",
+    "reasonLabel": "Reason (optional)",
+    "save": "Mark",
+    "cancel": "Cancel",
+    "clear": "Remove the mark",
+    "by": "Marked by {{name}} on {{date}}",
+    "veto": "{{name}} removed the mark on {{date}}; the AI will not mark this ticket again."
   }
 }

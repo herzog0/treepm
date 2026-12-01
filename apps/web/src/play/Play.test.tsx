@@ -122,6 +122,16 @@ describe("modo play", () => {
     expect(await screen.findByRole("complementary", { name: "Página do ticket" })).toBeInTheDocument();
   });
 
+  it("próximos para trabalhar: os adiantáveis vêm depois dos livres, com o título do grupo na barra (ADR 0073)", async () => {
+    const list = base().map((ticket) => (ticket.id === "a3" ? { ...ticket, place: "early" as const } : { ...ticket, place: ticket.status === "todo" ? ("free" as const) : null }));
+    const { onChange } = await start("Próximos para trabalhar", { tickets: list });
+    expect(stepsOf("next_to_work", list).map((step) => step.ticketId)).toEqual(["a2", "a3"]);
+    expect(within(bar()).queryByText("Adiantáveis")).toBeNull();
+    await userEvent.click(within(bar()).getByRole("button", { name: "Avançar" }));
+    expect(onChange).toHaveBeenLastCalledWith("a3");
+    expect(within(bar()).getByText("Adiantáveis")).toBeInTheDocument();
+  });
+
   it("avançar e voltar trocam o ticket; voltar desabilitado no primeiro, avançar no último com Recomeçar", async () => {
     const { onChange } = await start("Meu trabalho");
     const steps = stepsOf("my_work", base());

@@ -12,6 +12,8 @@
 .status-mark[data-state="in_progress"] { --mark: var(--tp-doing); }
 /* Lugar na fila de um "a fazer" sem filhos (ADR 0069): a mesma cor do card no mapa. */
 .status-mark[data-place="free"] { --mark: var(--tp-free); }
+/* Adiantável (ADR 0073): a cor do livre. */
+.status-mark[data-place="early"] { --mark: var(--tp-free); }
 .status-mark[data-place="next"] { --mark: var(--tp-next); }
 .status-mark[data-place="waiting"] { --mark: var(--tp-waiting); }
 .status-mark[data-state="in_review"] { --mark: var(--tp-review); }

@@ -33,6 +33,7 @@
     }
   },
   "bar": {
+    "groupEarly": "Adiantáveis",
     "label": "Barra do play",
     "position": "{{current}} de {{total}}",
     "person": "{{name}} · {{current}} de {{total}}",

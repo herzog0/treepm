@@ -86,7 +86,9 @@
       "label_name_invalid": "O nome da etiqueta não pode ficar vazio nem ser longo demais.",
       "label_not_found": "Essa etiqueta não existe mais. A lista foi atualizada.",
       "ticket_has_open_delivery_dependencies": "Este ticket só pode ser concluído quando {{keys}} ficar pronto.",
-      "ticket_finished": "Ticket concluído ou cancelado não recebe impedimento."
+      "ticket_finished": "Ticket concluído ou cancelado não recebe impedimento.",
+      "ticket_started_early_has_open_dependencies": "Este ticket foi adiantado e só pode ser concluído quando {{keys}} ficar pronto.",
+      "early_start_not_waiting": "Só dá para marcar como adiantável um ticket que espera outro para começar."
     },
     "kind": {
       "unauthenticated": "Sua sessão expirou. Entre novamente.",
