@@ -2127,6 +2127,8 @@ export class LinearImportService {
         if (decision.target === "done" || decision.target === "cancelled") await this.agentWork.clearTicket(tx, principal, project.key, row.id, "finished");
         // Concluir ou cancelar limpa o impedimento (ADR 0068, seção 5), como na tela: reaberto depois, o ticket não volta bloqueado.
         if (decision.target === "done" || decision.target === "cancelled") await this.tickets.clearImpediments(tx, principal, project, [row.id], { automatic: true, cause: "finished", source: "linear_reimport", runId: run.id });
+        // E a marca de adiantável (ADR 0073, seção 4).
+        if (decision.target === "done" || decision.target === "cancelled") await this.tickets.clearEarlyStarts(tx, principal, project, [row.id], { automatic: true, cause: "finished", source: "linear_reimport", runId: run.id });
         await tx.ticket.update({ where: { orgId_id: { orgId, id: row.id } }, data: { status: decision.target } });
         await this.activity.record(tx, principal, { kind: "ticket.updated", subjectType: "ticket", subjectId: row.id, payload: { key, fields: ["status"], status: { from: row.status, to: decision.target }, automatic: true, source: "linear_reimport", runId: run.id } });
         appliedPatch["status"] = decision.target;
@@ -2668,6 +2670,9 @@ export class LinearImportService {
 
     const dependencyPlan = planned.filter((item) => item.kind === "depends_on");
     const dependencyResults = await this.tickets.importDependencies(tx, project, dependencyPlan.map(({ from, to }) => ({ from, to })), removeRows);
+    // Uma espera nova derruba a marca de adiantável de quem ganhou a espera (ADR 0073, seção 4), como na tela.
+    const waitingMore = dependencyPlan.filter((_, index) => dependencyResults[index]?.outcome === "created").map((item) => item.from);
+    await this.tickets.clearEarlyStarts(tx, principal, project, waitingMore, { automatic: true, cause: "dependency", source: "linear_reimport", runId: run.id });
     const relatedResults = await this.tickets.importRelatedMany(tx, project, planned.filter((item) => item.kind === "related").map(({ from, to }) => ({ a: from, b: to })));
     // Quem já aponta para as linhas que existiam (`exists`): a origem nova copia a marca delas. Linha sem origem foi feita à mão (adotada);
     // linha de outra origem do Linear continua do Linear. As criadas nesta mesma página entram em `owners` conforme o laço anda.

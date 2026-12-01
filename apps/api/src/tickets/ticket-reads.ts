@@ -31,6 +31,7 @@ type RawRow = {
   due_date: string | null;
   blocked: boolean;
   place: string | null;
+  early_start_via_mcp: boolean | null;
 };
 
 /** O ticket `x` tem lugar na fila: aberto, sem filho que não seja ideia, fora de ideia (precisa do CTE `idea_tree`, com a coluna `id`). */
@@ -50,7 +51,8 @@ const hasOpenStartSql = (x: string) => Prisma.sql`exists (
 
 /**
  * O lugar na fila (ADR 0068, seção 4) do ticket `t` da consulta, como expressão SQL: nulo para quem não tem lugar (finalizado, com filho
- * que não é ideia, ou numa ideia); `free` sem dependência "para começar" aberta; `next` quando todo alvo aberto é ele mesmo livre (tem
+ * que não é ideia, ou numa ideia); `free` sem dependência "para começar" aberta; `early` com espera e com a marca de adiantável (ADR
+ * 0073: `t.early_start_at`); `next` quando todo alvo aberto é ele mesmo livre (tem
  * lugar e nenhuma dependência para começar aberta: alvo pai ou ideia NÃO conta como livre, decisão da revisão 1); `waiting` nos demais.
  * Precisa, no `with recursive` da consulta, de um CTE `idea_tree` com o `id` de cada ticket numa ideia que a expressão pode olhar (`t` e os
  * alvos abertos de `t`): a lista (`readSummaryRows`) desce das raízes de ideia do projeto; o ramo de um ticket (`readBranchOf`, o
@@ -64,6 +66,7 @@ const QUEUE_PLACE_SQL = Prisma.sql`
           select 1 from ticket_relations r join tickets d on d.org_id = r.org_id and d.id = r.to_ticket_id
           where r.org_id = t.org_id and r.from_ticket_id = t.id and r.kind = 'depends_on' and r.need = 'start' and d.status not in ('done', 'cancelled')
         ) then 'free'
+        when t.early_start_at is not null then 'early'
         when not exists (
           select 1 from ticket_relations r join tickets d on d.org_id = r.org_id and d.id = r.to_ticket_id
           where r.org_id = t.org_id and r.from_ticket_id = t.id and r.kind = 'depends_on' and r.need = 'start' and d.status not in ('done', 'cancelled')
@@ -94,7 +97,8 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
              agent_work_started_at, agent_work_until, agent_work_note, priority,
              to_char(due_date, 'YYYY-MM-DD') as due_date,
              (impediment_reason is not null and status not in ('done', 'cancelled')) as blocked,
-             ${QUEUE_PLACE_SQL} as place
+             ${QUEUE_PLACE_SQL} as place,
+             early_start_via_mcp
       from tickets t where project_id = ${projectId}::uuid order by number asc`,
     tx.$queryRaw<{ ticket_id: string; person_id: string }[]>`
       select a.ticket_id, a.person_id from ticket_assignees a
@@ -125,6 +129,7 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
     dueDate: row.due_date,
     blocked: row.blocked,
     place: placeOf(row.place),
+    earlyStartViaMcp: row.early_start_via_mcp,
     labels: labels.get(row.id) ?? [],
   }));
 }

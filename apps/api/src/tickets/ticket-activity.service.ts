@@ -22,6 +22,8 @@ const READ_KINDS = [
   "ticket.dependency_need_changed",
   "ticket.impediment_marked",
   "ticket.impediment_cleared",
+  "ticket.early_start_marked",
+  "ticket.early_start_cleared",
   "ticket.summary_updated",
   "ticket.contribution_added",
   "ticket.contribution_removed",
@@ -102,6 +104,8 @@ type Data =
   | { type: "dependency_removed" | "related_removed"; ticket: RefDraft }
   | { type: "dependency_need_changed"; ticket: RefDraft; from: z.output<typeof dependencyNeedSchema>; to: z.output<typeof dependencyNeedSchema> }
   | { type: "impediment_marked" | "impediment_cleared" }
+  | { type: "early_start_marked" }
+  | { type: "early_start_cleared"; cause: EarlyStartClearCause }
   | { type: "labels_changed"; added: LabelItem[]; removed: LabelItem[] }
   | { type: "summary_updated"; source: "person" | "assistant" }
   | { type: "contribution_added" | "contribution_text_changed"; areaId: string }
@@ -133,7 +137,10 @@ const idOrNull = z.uuid().nullable();
 const labelItem = z.object({ id: z.uuid(), name: z.string().min(1).max(200) });
 type LabelItem = z.output<typeof labelItem>;
 /** Eventos que podem vir de um processo (`automatic: true`): a entrada leva a marca. */
-const MAY_BE_AUTOMATIC = new Set(["ticket.updated", "ticket.labels_changed", "ticket.impediment_cleared"]);
+const MAY_BE_AUTOMATIC = new Set(["ticket.updated", "ticket.labels_changed", "ticket.impediment_cleared", "ticket.early_start_cleared"]);
+/** Por que a marca de adiantável saiu (ADR 0073): alguém tirou, espera nova, concluído ou cancelado, ou o ticket ganhou filho. */
+const EARLY_START_CLEAR_CAUSES = ["removed", "dependency", "finished", "child"] as const;
+type EarlyStartClearCause = (typeof EARLY_START_CLEAR_CAUSES)[number];
 const fromTo = <T extends z.ZodType>(schema: T) => z.object({ from: schema, to: schema });
 const issueKey = /^[A-Za-z][A-Za-z0-9]*-(\d+)$/;
 const isMcp = (payload: unknown): boolean => typeof payload === "object" && payload !== null && (payload as Record<string, unknown>)["via"] === "mcp";
@@ -264,6 +271,13 @@ function draftsOf(row: { id: string; kind: string; actorPersonId: string | null;
       return [make(0, row.id, { type: "impediment_marked" })];
     case "ticket.impediment_cleared":
       return [make(0, row.id, { type: "impediment_cleared" })];
+    // A marca de adiantável (ADR 0073): só o fato, quem fez e, ao sair, por quê; o motivo não está no evento.
+    case "ticket.early_start_marked":
+      return [make(0, row.id, { type: "early_start_marked" })];
+    case "ticket.early_start_cleared": {
+      const v = z.object({ cause: z.enum(EARLY_START_CLEAR_CAUSES) }).safeParse(p);
+      return v.success ? [make(0, row.id, { type: "early_start_cleared", cause: v.data.cause })] : [];
+    }
     case "ticket.agent_work_started": {
       const v = z.object({ until: z.string().datetime() }).safeParse(p);
       return v.success ? [make(0, row.id, { type: "agent_work_started", until: v.data.until })] : [];
@@ -596,6 +610,10 @@ export class TicketActivityService {
           return { ...common, type: data.type };
         case "impediment_cleared":
           return { ...common, type: data.type };
+        case "early_start_marked":
+          return { ...common, type: data.type };
+        case "early_start_cleared":
+          return { ...common, type: data.type, cause: data.cause };
         case "idea_registered":
         case "idea_accepted":
         case "idea_discarded":

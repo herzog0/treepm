@@ -83,6 +83,12 @@ export const activityEntrySchema = z.discriminatedUnion("type", [
   /** Impedimento marcado ou limpo (ADR 0068, seção 5): só o fato; o motivo não está no histórico. Limpo ao concluir ou cancelar: `automatic`. */
   z.object({ ...base, type: z.literal("impediment_marked") }),
   z.object({ ...base, type: z.literal("impediment_cleared") }),
+  /**
+   * A marca de adiantável (ADR 0073): marcada ou tirada; só o fato, o motivo não está no histórico. `cause`: `removed` (alguém tirou; sem
+   * `via` foi uma pessoa, e ficou o veto), `dependency` (espera nova), `finished` (concluído ou cancelado) ou `child` (ganhou filho).
+   */
+  z.object({ ...base, type: z.literal("early_start_marked") }),
+  z.object({ ...base, type: z.literal("early_start_cleared"), cause: z.enum(["removed", "dependency", "finished", "child"]) }),
   z.object({ ...base, type: z.literal("dependency_removed"), ticket: ticketRefSchema }),
   /** "Relacionado a" tirado (ADR 0061, fatia 3): o outro ticket. */
   z.object({ ...base, type: z.literal("related_removed"), ticket: ticketRefSchema }),

@@ -29,6 +29,7 @@ import { Tx } from "../db/tx.decorator.js";
 import {
   addDependencySchema,
   markImpedimentSchema,
+  markEarlyStartSchema,
   createTicketSchema,
   importTicketsSchema,
   ticketSummarySchema,
@@ -349,6 +350,23 @@ export class TicketsController {
   @Delete("tickets/:id/impediment")
   async clearImpediment(@Tx() tx: TenantClient, @CurrentPrincipal() principal: Principal, @Param("id", new ZodPipe(idSchema)) id: string): Promise<TicketPage> {
     return this.tickets.clearImpediment(tx, principal, id);
+  }
+
+  /** Marca o ticket como adiantável (ADR 0073): dá para começar antes das esperas. O motivo é opcional; marcar desfaz o veto. */
+  @Put("tickets/:id/early-start")
+  async markEarlyStart(
+    @Tx() tx: TenantClient,
+    @CurrentPrincipal() principal: Principal,
+    @Param("id", new ZodPipe(idSchema)) id: string,
+    @Body(new ZodPipe(markEarlyStartSchema)) body: z.output<typeof markEarlyStartSchema>,
+  ): Promise<TicketPage> {
+    return this.tickets.markEarlyStart(tx, principal, id, body.reason);
+  }
+
+  /** Tira a marca de adiantável (ADR 0073, seção 3) e deixa o veto; sem marca, responde a página do ticket sem mudar nada. */
+  @Delete("tickets/:id/early-start")
+  async clearEarlyStart(@Tx() tx: TenantClient, @CurrentPrincipal() principal: Principal, @Param("id", new ZodPipe(idSchema)) id: string): Promise<TicketPage> {
+    return this.tickets.clearEarlyStart(tx, principal, id);
   }
 
   @Delete("tickets/:id/dependencies/:ticketId")

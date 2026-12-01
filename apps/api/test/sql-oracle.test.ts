@@ -34,13 +34,13 @@ afterAll(async () => {
   await pool.end();
 });
 
-type Row = { id: string; parent_id: string | null; status: TicketNode["status"]; idea_stage: string | null; number: number };
+type Row = { id: string; parent_id: string | null; status: TicketNode["status"]; idea_stage: string | null; number: number; early: boolean };
 
 async function readTree(): Promise<Row[]> {
-  return (await pool.query<Row>("select id, parent_id, status, idea_stage, number from tickets order by number")).rows;
+  return (await pool.query<Row>("select id, parent_id, status, idea_stage, number, early_start_at is not null as early from tickets order by number")).rows;
 }
 
-const nodes = (rows: Row[]): TicketNode[] => rows.map((row) => ({ id: row.id, parentId: row.parent_id, status: row.status, ideaStage: row.idea_stage as TicketNode["ideaStage"] }));
+const nodes = (rows: Row[]): TicketNode[] => rows.map((row) => ({ id: row.id, parentId: row.parent_id, status: row.status, ideaStage: row.idea_stage as TicketNode["ideaStage"], earlyStart: row.early }));
 
 /** Mais dependências, das duas espécies, sempre para um ticket de número menor (nunca há ciclo): cadeias para "próximo" e "esperando". */
 async function moreDependencies(): Promise<void> {
@@ -50,6 +50,11 @@ async function moreDependencies(): Promise<void> {
     from tickets a join tickets b on b.project_id = a.project_id and b.number = a.number - 1 - (a.number % 7)
     where a.number % 2 = 0
     on conflict do nothing`);
+  // A marca de adiantável (ADR 0073) em um de cada cinco, de propósito também em quem não tem espera, tem filho, está numa ideia ou
+  // acabou: as duas regras só dão `early` a quem tem lugar e espera aberta.
+  await pool.query(`
+    update tickets set early_start_person_id = created_by_person_id, early_start_at = now(), early_start_via_mcp = (number % 2 = 0), early_start_reason = 'r'
+    where number % 5 = 0`);
 }
 
 async function comparePlaces(plan: BigProjectPlan, rows: Row[], memory: TicketNode[], label: string): Promise<Record<string, number>> {
@@ -125,7 +130,7 @@ describe("SQL × domínio em memória: mesmas respostas, sem referência gravada
     const seen = await compare(plan, `semente ${seed}`);
     expect(seen.withProgress).toBeGreaterThan(100);
     // Os três lugares (e o nulo) aparecem de fato.
-    for (const place of ["free", "next", "waiting", "null", "onPlaceless"]) expect(seen.places[place] ?? 0, `lugar ${place}`).toBeGreaterThan(5);
+    for (const place of ["free", "early", "next", "waiting", "null", "onPlaceless"]) expect(seen.places[place] ?? 0, `lugar ${place}`).toBeGreaterThan(5);
     expect(seen.inIdea).toBeGreaterThan(20);
     // O gerador de fato produziu os casos que importam.
     const rows = await readTree();
