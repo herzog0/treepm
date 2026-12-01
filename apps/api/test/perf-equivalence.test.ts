@@ -215,12 +215,13 @@ describe("HTTP: respostas idênticas às de antes", () => {
 
 /**
  * As páginas de 200 de `list_tickets` com `dueDate` e `overdue` (ADR 0064) e `labels` (ADR 0065): o tamanho, o último ticket, o cursor e
- * o corte de cada uma. Só com o prazo eram 150/162/88; o `"labels":[]` de cada ticket deixou cada página um pouco menor.
+ * o corte de cada uma. Só com o prazo eram 150/162/88; o `"labels":[]` de cada ticket deixou cada página um pouco menor (144/158/98), e
+ * `early_start`, `early_start_vetoed` e `place` (ADR 0073) de novo.
  */
 const ENUMERATE200_PAGES = [
-  { size: 144, last: "BG-144", after: "BG-144", truncated: true },
-  { size: 158, last: "BG-302", after: "BG-302", truncated: true },
-  { size: 98, last: "BG-400", after: null, truncated: false },
+  { size: 133, last: "BG-133", after: "BG-133", truncated: true },
+  { size: 138, last: "BG-271", after: "BG-271", truncated: true },
+  { size: 129, last: "BG-400", after: null, truncated: false },
 ];
 
 describe("MCP: respostas idênticas às de antes", () => {
