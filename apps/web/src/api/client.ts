@@ -92,7 +92,7 @@ const ticketSummarySchema = z.object({
   id: z.string(),
   projectId: z.string(),
   number: z.number(),
-  local: z.boolean(),
+  local: z.boolean().default(false),
   key: z.string(),
   parentId: z.string().nullable(),
   title: z.string(),
@@ -279,7 +279,7 @@ const placementOutcomeSchema = z.object({
     .object({
       title: z.string(),
       description: z.string(),
-      tickets: z.array(z.object({ id: z.string(), number: z.number(), local: z.boolean(), title: z.string() })).min(1),
+      tickets: z.array(z.object({ id: z.string(), number: z.number(), local: z.boolean().default(false), title: z.string() })).min(1),
     })
     .nullable()
     .default(null),
@@ -592,7 +592,7 @@ export type Project = z.output<typeof projectSchema>;
 export type ProjectTeam = z.output<typeof projectTeamSchema>;
 export type TicketStatus = z.output<typeof ticketStatus>;
 /** Uma ideia da lista do projeto (ADR 0042): `path` são os títulos dos ancestrais, da raiz para baixo. */
-const ideaListItemSchema = z.object({ id: z.string(), number: z.number(), local: z.boolean(), key: z.string(), title: z.string(), stage: ideaStage, path: z.array(z.string()), createdAt: z.string() });
+const ideaListItemSchema = z.object({ id: z.string(), number: z.number(), local: z.boolean().default(false), key: z.string(), title: z.string(), stage: ideaStage, path: z.array(z.string()), createdAt: z.string() });
 export type IdeaStage = z.output<typeof ideaStage>;
 export type IdeaListItem = z.output<typeof ideaListItemSchema>;
 export type TicketIdea = NonNullable<z.output<typeof ideaSchema>>;

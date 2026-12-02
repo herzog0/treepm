@@ -29,6 +29,7 @@ const ticketSummary = {
   id: ID,
   projectId: OTHER,
   number: 12,
+  local: false,
   key: "TREE-12",
   parentId: null,
   title: "Ticket",
