@@ -1,4 +1,5 @@
 import { effectivePriorities } from "./priority.js";
+import { compareTicketNumbers } from "./ticket-key.js";
 import type { QueuePlace } from "./queue-place.js";
 import type { TicketStatus } from "./tickets.js";
 
@@ -17,6 +18,8 @@ export interface WorkTicket {
   readonly projectId?: string;
   readonly parentId: string | null;
   readonly number: number;
+  /** Da série local (ADR 0074). */
+  readonly local: boolean;
   readonly status: TicketStatus;
   /** A prioridade PRÓPRIA (a que vale é calculada aqui, com a herança). */
   readonly priority: number;
@@ -95,7 +98,7 @@ export function workQueue(tickets: readonly WorkTicket[], me: string, scope: Wor
       Number(a.place === "early") - Number(b.place === "early") ||
       priorityOf(b) - priorityOf(a) ||
       Number(b.assigneeIds.includes(me)) - Number(a.assigneeIds.includes(me)) ||
-      a.number - b.number ||
+      compareTicketNumbers(a, b) ||
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
   return queue.map((ticket) => ticket.id);

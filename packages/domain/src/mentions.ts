@@ -1,3 +1,5 @@
+import { TICKET_KEY_PATTERN } from "./ticket-key.js";
+
 export interface TicketKeyMatch {
   readonly key: string;
   /** Posição no texto onde a chave começa e termina (`end` exclusivo). */
@@ -6,7 +8,7 @@ export interface TicketKeyMatch {
 }
 
 /** Chave de ticket solta no texto: letras maiúsculas e números, hífen e número. Não vale no meio de palavra. */
-const KEY = /(?<![\p{L}\p{N}_-])[A-Z][A-Z0-9]*-\d+(?![\p{L}\p{N}_-])/gu;
+const KEY = new RegExp(`(?<![\\p{L}\\p{N}_-])${TICKET_KEY_PATTERN}(?![\\p{L}\\p{N}_-])`, "gu");
 
 /**
  * As chaves de ticket soltas em um texto, com a posição de cada ocorrência, na ordem em que aparecem (ADR 0037). É a única

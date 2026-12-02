@@ -1,4 +1,5 @@
 import { effectivePriorities } from "./priority.js";
+import { compareTicketNumbers } from "./ticket-key.js";
 import { ticketsInScope, workQueue } from "./work-queue.js";
 import type { WorkScope, WorkTicket } from "./work-queue.js";
 
@@ -52,7 +53,7 @@ const plain = (ids: readonly string[]): PlayStep[] => ids.map((ticketId) => ({ t
 function inProgressOf(personId: string, inScope: readonly WorkTicket[], eff: ReadonlyMap<string, number>): WorkTicket[] {
   return inScope
     .filter((ticket) => ticket.status === "in_progress" && ticket.idea === null && ticket.assigneeIds.includes(personId))
-    .sort((a, b) => (eff.get(b.id) ?? 0) - (eff.get(a.id) ?? 0) || a.number - b.number);
+    .sort((a, b) => (eff.get(b.id) ?? 0) - (eff.get(a.id) ?? 0) || compareTicketNumbers(a, b));
 }
 
 /** Os cinco modelos, na ordem da ADR 0048, vazios inclusive (a web os mostra desabilitados). */
@@ -76,7 +77,7 @@ export function playTemplate(id: PlayTemplateId, input: PlayInput): PlayTemplate
           (a, b) =>
             Number(b.status === "in_progress") - Number(a.status === "in_progress") ||
             (eff.get(b.id) ?? 0) - (eff.get(a.id) ?? 0) ||
-            a.number - b.number,
+            compareTicketNumbers(a, b),
         );
       return template(id, plain(mine.map((ticket) => ticket.id)));
     }
@@ -90,7 +91,7 @@ export function playTemplate(id: PlayTemplateId, input: PlayInput): PlayTemplate
       const open = inScope.filter((ticket) => ticket.status === "in_progress" && ticket.idea === null);
       const sorted = open
         .map((ticket) => ({ ticket, owner: owner(ticket) }))
-        .sort((a, b) => (a.owner === b.owner ? 0 : a.owner === null ? 1 : b.owner === null ? -1 : byText(a.owner, b.owner)) || a.ticket.number - b.ticket.number);
+        .sort((a, b) => (a.owner === b.owner ? 0 : a.owner === null ? 1 : b.owner === null ? -1 : byText(a.owner, b.owner)) || compareTicketNumbers(a.ticket, b.ticket));
       return template(id, plain(sorted.map((entry) => entry.ticket.id)));
     }
     case "standup": {
@@ -111,7 +112,7 @@ export function playTemplate(id: PlayTemplateId, input: PlayInput): PlayTemplate
       const live = inScope
         .map((ticket) => ({ ticket, until: ticket.agentWork ? Date.parse(ticket.agentWork.until) : Number.NaN }))
         .filter((entry) => entry.until > now)
-        .sort((a, b) => a.until - b.until || a.ticket.number - b.ticket.number);
+        .sort((a, b) => a.until - b.until || compareTicketNumbers(a.ticket, b.ticket));
       return template(id, plain(live.map((entry) => entry.ticket.id)));
     }
   }

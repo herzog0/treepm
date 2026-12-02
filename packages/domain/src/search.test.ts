@@ -9,6 +9,7 @@ const make = (id: string, number: number, title: string, extra: Partial<Item> = 
   id,
   key: `P1-${number}`,
   number,
+  local: false,
   title,
   descriptionExcerpt: "",
   ...extra,

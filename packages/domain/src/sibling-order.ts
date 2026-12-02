@@ -1,11 +1,14 @@
 import { effectivePriorities } from "./priority.js";
 import { isFinished } from "./tickets.js";
+import { compareTicketNumbers } from "./ticket-key.js";
 import type { DependencyEdge } from "./queue-place.js";
 import type { TicketNode } from "./tickets.js";
 
 /** O que a ordem dos irmãos precisa saber de um ticket (ADR 0069, seção 2). */
 export interface OrderNode extends TicketNode {
   readonly number: number;
+  /** Da série local (ADR 0074): vem depois da série da origem no desempate. */
+  readonly local: boolean;
   /** Prioridade PRÓPRIA (ADR 0047); a ordem usa a efetiva, que sobe pelos ancestrais. */
   readonly priority: number;
 }
@@ -71,7 +74,7 @@ export function inSiblingOrder<T extends OrderNode>(tickets: readonly T[], depen
   const priorities = effectivePriorities(tickets);
   const step = (ticket: T) => steps.get(ticket.id) ?? 0;
   const priority = (ticket: T) => priorities.get(ticket.id)?.value ?? 0;
-  return [...tickets].sort((a, b) => step(a) - step(b) || priority(b) - priority(a) || a.number - b.number);
+  return [...tickets].sort((a, b) => step(a) - step(b) || priority(b) - priority(a) || compareTicketNumbers(a, b));
 }
 
 /**
