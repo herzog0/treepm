@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { relatedListing } from "../src/assistant/related-placement.js";
 import { decisionOf, decisionSchema } from "../src/assistant/placement-decision.js";
+import { TicketConversationsController } from "../src/assistant/conversations.controller.js";
 import { LinearImportService } from "../src/linear/linear-import.service.js";
 import { TicketsService } from "../src/tickets/tickets.service.js";
 import { ideaViews } from "../src/tickets/tickets.service.js";
@@ -95,5 +96,32 @@ describe("pontos com banco", () => {
     expect(cursors).toEqual([`0:${origin.number}`, `1:${local.number}`, null]);
     const mentioned = (await h.pool.query("select t.local, t.number from ticket_relations r join tickets t on t.id = r.to_ticket_id where r.from_ticket_id = $1 and r.kind = 'mentions' order by t.local", [citer.id])).rows;
     expect(mentioned).toEqual([{ local: false, number: origin.number }, { local: true, number: local.number }]);
+  });
+
+  it("resolveLinks: depender de um ticket local é aceito; chave local que não existe é descartada", async () => {
+    const local = await create({ local: true });
+    const origin = await create({ number: local.number }); // o mesmo número nas duas séries
+    const controller = h.app().get(TicketConversationsController) as unknown as {
+      resolveLinks: (tx: unknown, project: unknown, links: unknown[], parts: unknown[], parentId: string | null) => Promise<{ resolved: { target: { id: string } }[]; warnings: { dependeDe: string; reason: string }[] }>;
+    };
+    const result = await asService(h.app(), "admin", ORG, async (tx) => {
+      const project = await tx.project.findFirstOrThrow({ where: { id: P() } });
+      return controller.resolveLinks(tx, project, [{ de: "pai", dependeDe: local.key }, { de: "pai", dependeDe: origin.key }, { de: "pai", dependeDe: "PRIV-L999" }], [], null);
+    });
+    expect(result.resolved.map((r) => r.target.id).sort()).toEqual([local.id, origin.id].sort());
+    expect(result.warnings).toEqual([{ code: "link_discarded", de: "pai", dependeDe: "PRIV-L999", reason: "unknown_ticket" }]);
+  });
+
+  it("assemble: chave local citada pela IA que existe não é desconhecida; a que não existe é", async () => {
+    const local = await create({ local: true });
+    const controller = h.app().get(TicketConversationsController) as unknown as {
+      assemble: (tx: unknown, project: unknown, conversation: unknown, extra: string[]) => Promise<{ unknownKeys: string[] }>;
+    };
+    const built = await asService(h.app(), "admin", ORG, async (tx) => {
+      const project = await tx.project.findFirstOrThrow({ where: { id: P() } });
+      const conversation = { id: "00000000-0000-4000-8000-000000000001", draftTitle: "T", draftDescription: `veja #${local.key} e #PRIV-L77`, draftChildren: [] };
+      return controller.assemble(tx, project, conversation, []);
+    });
+    expect(built.unknownKeys).toEqual(["PRIV-L77"]);
   });
 });
