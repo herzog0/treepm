@@ -4,7 +4,9 @@ import { citedTickets, hashedKeys, splitTicketRefs, wantsTickets } from "./menti
 
 const alfa1 = makeTicket("t1", "p1", 1, "Login", { key: "ALFA-1" });
 const alfa2 = makeTicket("t2", "p1", 2, "Versão", { key: "ALFA-2" });
-const byKey = new Map([alfa1, alfa2].map((ticket) => [ticket.key, ticket] as const));
+const alfaL3 = makeTicket("t3", "p1", 3, "Local", { key: "ALFA-L3" });
+const alfa3 = makeTicket("t4", "p1", 3, "Da origem", { key: "ALFA-3" });
+const byKey = new Map([alfa1, alfa2, alfaL3, alfa3].map((ticket) => [ticket.key, ticket] as const));
 const keys = new Set(["ALFA"]);
 
 describe("as chaves citadas", () => {
@@ -28,6 +30,18 @@ describe("as chaves citadas", () => {
     expect(wantsTickets("ALFA-1", keys)).toBe(false);
     expect(wantsTickets("ALFA-1", keys, true)).toBe(true);
     expect(hashedKeys("#UTF-8 #ALFA-1", keys)).toEqual(["ALFA-1"]);
+  });
+});
+
+describe("a série local", () => {
+  it("`#ALFA-L3` cita o ticket local, e `#ALFA-3` o da origem com o mesmo número", () => {
+    expect(citedTickets("veja #ALFA-L3", byKey)).toEqual([alfaL3]);
+    expect(citedTickets("veja #ALFA-3", byKey)).toEqual([alfa3]);
+    expect(hashedKeys("#ALFA-L3 e #ALFA-3", keys)).toEqual(["ALFA-L3", "ALFA-3"]);
+    expect(wantsTickets("#ALFA-L3", keys)).toBe(true);
+  });
+  it("o elo aponta para o ticket certo", () => {
+    expect(splitTicketRefs("veja #ALFA-L3 já", byKey)).toEqual(["veja ", { ticket: alfaL3 }, " já"]);
   });
 });
 
