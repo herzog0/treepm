@@ -102,4 +102,49 @@ describe("passar um ticket para a série local", () => {
     const local = await createVia({ local: true });
     expect(await codeOf(svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, local.id)))).toBe("ticket_already_local");
   });
+
+  it("ticket ligado à origem por TicketExternalRef é recusado (ticket_has_origin); ExternalItemRef de comentário não conta", async () => {
+    const t = await http();
+    await h.pool.query(
+      "insert into ticket_external_refs (org_id, ticket_id, project_id, provider, kind, external_id, source_snapshot, applied_snapshot) values ($1,$2,$3,'linear','issue','i-origin','{}','{}')",
+      [ORG, t.id, P()],
+    );
+    expect(await codeOf(svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, t.id)))).toBe("ticket_has_origin");
+    const row = (await h.pool.query("select number, local from tickets where id = $1", [t.id])).rows[0];
+    expect(row).toEqual({ number: t.number, local: false });
+  });
+
+  it("a troca toca a versão do projeto (o mapa aberto se atualiza)", async () => {
+    const t = await http();
+    const version = async () => Number((await h.pool.query("select tickets_version from projects where id = $1", [P()])).rows[0].tickets_version);
+    const before = await version();
+    await svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, t.id));
+    expect(await version()).toBeGreaterThan(before);
+  });
+
+  it("reescreve a chave também no título, na nota de trabalho do agente e nos motivos de impedimento e de adiantável", async () => {
+    const target = await http({ title: "Alvo" });
+    const citer = await http({ title: `Depois de ${target.key}` });
+    const person = (await h.pool.query("select id from people where org_id = $1 limit 1", [ORG])).rows[0].id as string;
+    await h.pool.query(
+      `update tickets set agent_work_started_at = now(), agent_work_until = now() + interval '1 hour', agent_work_person_id = $5, agent_work_note = $2,
+         impediment_reason = $3, impediment_person_id = $5, impediment_at = now(),
+         early_start_person_id = $5, early_start_at = now(), early_start_via_mcp = false, early_start_reason = $4 where id = $1`,
+      [citer.id, `espera ${target.key}`, `bloqueado por ${target.key}.`, `como ${target.key}`, person],
+    );
+    const made = await svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, target.id));
+    const key = `PRIV-L${made.number}`;
+    const row = (await h.pool.query("select title, agent_work_note, impediment_reason, early_start_reason from tickets where id = $1", [citer.id])).rows[0];
+    expect(row).toEqual({ title: `Depois de ${key}`, agent_work_note: `espera ${key}`, impediment_reason: `bloqueado por ${key}.`, early_start_reason: `como ${key}` });
+  });
+
+  it("o histórico de outro projeto da organização, com chave parecida (PRIV-n0, XPRIV-n), não muda", async () => {
+    const t = await http();
+    const other = await http();
+    const similar = { a: `PRIV-${t.number}0`, b: `XPRIV-${t.number}`, c: `priv-${t.number}`, d: `PRIV-L${t.number}` };
+    await h.pool.query("insert into activity_events (org_id, kind, subject_type, subject_id, payload) values ($1, 'ticket.updated', 'ticket', $2, $3::jsonb)", [ORG, other.id, JSON.stringify(similar)]);
+    await svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, t.id));
+    const payload = (await h.pool.query("select payload from activity_events where subject_id = $1 and kind = 'ticket.updated'", [other.id])).rows[0].payload;
+    expect(payload).toEqual(similar);
+  });
 });

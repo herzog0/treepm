@@ -486,11 +486,15 @@ export class TicketsService {
     this.authorization.editTicket(principal.actor, project.id);
     this.requireActive(project);
     if (ticket.local) throw new ConflictException({ code: "ticket_already_local", message: "O ticket já está na série local." });
-    if ((await tx.externalItemRef.count({ where: { ticketId: id } })) > 0) {
+    // O ticket é ligado à origem por `TicketExternalRef` (issue ou projeto da origem); `ExternalItemRef` é de comentário, relação e etiqueta.
+    if ((await tx.ticketExternalRef.count({ where: { ticketId: id } })) > 0) {
       throw new ConflictException({ code: "ticket_has_origin", message: "O ticket está ligado a um item da origem pela importação." });
     }
     const oldKey = formatTicketKey(project.key, ticket);
-    const citing = await tx.ticket.findMany({ where: { projectId: project.id, description: { contains: oldKey } }, select: { id: true, description: true } });
+    // Textos do ticket que podem citar uma chave: descrição, título, nota de trabalho do agente e os motivos de impedimento e de adiantável.
+    const texts = ["description", "title", "agentWorkNote", "impedimentReason", "earlyStartReason"] as const;
+    const citingWhere = { projectId: project.id, OR: texts.map((field) => ({ [field]: { contains: oldKey } })) };
+    const citing = await tx.ticket.findMany({ where: citingWhere, select: { id: true } });
     await this.lockTicketSet(tx, project, { ids: [id, ...citing.map((row) => row.id)] });
     const reserved = await this.allocateNumbers(tx, project, 1, "local");
     const made: TicketNumber = { number: reserved.first, local: true };
@@ -498,10 +502,15 @@ export class TicketsService {
     await tx.ticket.update({ where: { orgId_id: { orgId: project.orgId, id } }, data: { number: made.number, local: true } });
     // A chave inteira (não pedaço de outra): `ABC-12` não mexe em `ABC-123` nem em `XABC-12`.
     const whole = new RegExp(`(?<![\\p{L}\\p{N}_-])${oldKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "gu");
-    for (const row of await tx.ticket.findMany({ where: { projectId: project.id, description: { contains: oldKey } }, select: { id: true, description: true } })) {
-      const rewritten = row.description.replace(whole, newKey);
-      if (rewritten !== row.description) await tx.ticket.update({ where: { orgId_id: { orgId: project.orgId, id: row.id } }, data: { description: rewritten } });
+    for (const row of await tx.ticket.findMany({ where: citingWhere, select: { id: true, description: true, title: true, agentWorkNote: true, impedimentReason: true, earlyStartReason: true } })) {
+      const data: Record<string, string> = {};
+      for (const field of texts) {
+        const value = row[field];
+        if (value !== null && value.includes(oldKey)) data[field] = value.replace(whole, newKey);
+      }
+      if (Object.keys(data).length > 0) await tx.ticket.update({ where: { orgId_id: { orgId: project.orgId, id: row.id } }, data });
     }
+    await touchProjectVersion(tx, project.id); // ADR 0046: a chave e as descrições mudaram; o mapa aberto se atualiza.
     // Histórico: toda chave guardada como texto (valor exato `"ABC-12"` do JSON), em qualquer campo do evento.
     await tx.$executeRaw`
       update activity_events set payload = replace(payload::text, ${`"${oldKey}"`}, ${`"${newKey}"`})::jsonb
