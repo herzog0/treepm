@@ -1351,31 +1351,19 @@ export class TicketsService {
    */
   private async findCreatedByRequest(tx: TenantClient, project: ProjectRow, personId: string, tokenId: string, requestId: string): Promise<{ id: string; digest: string | null } | null> {
     const cutoff = new Date(this.now() - REQUEST_REPEAT_WINDOW_MS);
-    const mine: string[] = [];
-    // Uma série de cada vez (ADR 0074): o número cresce com o tempo dentro de cada série, não entre as duas.
-    for (const local of [true, false]) {
-      let below = 2_147_483_647; // o maior `integer` do banco
-      for (let batch = 0; batch < REQUEST_LOOKBACK_BATCHES; batch += 1) {
-        const rows = await tx.ticket.findMany({
-          where: { projectId: project.id, local, number: { lt: below } },
-          orderBy: { number: "desc" },
-          take: REQUEST_LOOKBACK_BATCH_SIZE,
-          select: { id: true, number: true, local: true, createdAt: true, createdByPersonId: true },
-        });
-        for (const row of rows) if (row.createdByPersonId === personId && row.createdAt >= cutoff) mine.push(row.id);
-        const last = rows.at(-1);
-        if (rows.length < REQUEST_LOOKBACK_BATCH_SIZE || !last || last.createdAt < cutoff) break;
-        below = last.number;
-      }
-    }
-    if (mine.length === 0) return null;
+    // Pelos eventos de criação da janela (ADR 0074): não depende de o número crescer com o tempo, o que número escolhido e a passagem
+    // para a série local quebram.
     const events = await tx.activityEvent.findMany({
-      where: { subjectType: "ticket", subjectId: { in: mine }, kind: "ticket.created" },
+      where: { kind: "ticket.created", subjectType: "ticket", createdAt: { gte: cutoff }, payload: { path: ["requestId"], equals: requestId } },
+      orderBy: { createdAt: "desc" },
+      take: 20,
       select: { subjectId: true, payload: true },
     });
     for (const event of events) {
       const payload = event.payload as Record<string, unknown> | null;
       if (payload?.["requestId"] !== requestId || payload["tokenId"] !== tokenId) continue;
+      const stillThere = await tx.ticket.findFirst({ where: { id: event.subjectId, projectId: project.id, createdByPersonId: personId }, select: { id: true } });
+      if (!stillThere) continue;
       return { id: event.subjectId, digest: typeof payload["requestDigest"] === "string" ? payload["requestDigest"] : null };
     }
     return null;

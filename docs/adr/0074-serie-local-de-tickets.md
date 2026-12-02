@@ -41,7 +41,7 @@
 ### 4. Criar ticket com o número da origem
 
 - Pelo MCP, `create_ticket` aceita `number`. Só vale em projeto com série local ligada; fora disso, erro `number_requires_local_series`.
-- Número já em uso: erro `number_in_use`. Número fora de 1 a 2.147.483.647: erro de validação.
+- Número já em uso: erro `number_in_use`. Número fora de 1 a 999.999.999: erro de validação (o teto da chave que o MCP lê, nove dígitos).
 - Não exige ordem nem sequência: buraco na origem vira buraco aqui.
 - `local` e `number` juntos: erro de validação.
 - Quem importa cria os pais locais primeiro (o que liga a série) e depois cada issue com o seu número. A regra "issues primeiro, em ordem" da ADR 0071 deixa de ser necessária.

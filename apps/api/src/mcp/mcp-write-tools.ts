@@ -66,7 +66,7 @@ export const createTicketInput = z.strictObject({
   priority: ticketPrioritySchema.optional().describe("Optional own priority, -999 to 999 (default 0)."),
   idea: z.boolean().optional().describe("true to register the ticket as an idea (not accepted work yet) instead of ordinary work."),
   local: z.boolean().optional().describe("true to create a local ticket (key PROJ-L3): a ticket made here that is not an item of the origin tool. It turns on the local series of the project if it is off. In a project that already uses the local series, a ticket created without `number` is local anyway. Not together with `number`."),
-  number: z.number().int().min(1).max(2147483647).optional().describe("The number the ticket has in the origin tool (key PROJ-<number>). Only in a project that already uses the local series (error number_requires_local_series otherwise); a number already in use is refused (number_in_use). Gaps are fine. Not together with `local`."),
+  number: z.number().int().min(1).max(999999999).optional().describe("The number the ticket has in the origin tool (key PROJ-<number>), 1 to 999999999. Only in a project that already uses the local series (error number_requires_local_series otherwise); a number already in use is refused (number_in_use). Gaps are fine. Not together with `local`."),
   dueDate: dueDateField.nullable().optional().describe("Optional due date: a calendar day YYYY-MM-DD (no time, no time zone), from 2000-01-01 to 2100-12-31. Omit or null for none."),
   addLabels: labelNamesField.optional().describe(ADD_LABELS),
   requestId: requestIdField.optional().describe("Optional. If you repeat the call with the same requestId and the same title within 10 minutes (for example after a timeout), you get the ticket already created and no second one is created."),
@@ -225,7 +225,7 @@ export const PEOPLE_WRITE_TOOL_DEFINITIONS = {
 function requestDigest(input: z.infer<typeof createTicketInput>, parentId: string | null): string {
   // O prazo entra no resumo só quando foi pedido: o resumo de uma criação sem prazo continua o mesmo de antes (ADR 0064).
   // As etiquetas também (ADR 0065): só quando foram pedidas, como o prazo.
-  const normalized = JSON.stringify([input.title, input.description ?? "", parentId, input.idea === true, input.priority ?? 0, ...(input.dueDate ? [input.dueDate] : []), ...(input.addLabels?.length ? [{ labels: input.addLabels }] : [])]);
+  const normalized = JSON.stringify([input.title, input.description ?? "", parentId, input.idea === true, input.priority ?? 0, ...(input.dueDate ? [input.dueDate] : []), ...(input.addLabels?.length ? [{ labels: input.addLabels }] : []), ...(input.local ? [{ local: true }] : []), ...(input.number !== undefined ? [{ number: input.number }] : [])]);
   return createHash("sha256").update(normalized).digest("hex");
 }
 

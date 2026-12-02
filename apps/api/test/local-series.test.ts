@@ -149,4 +149,14 @@ describe("passar um ticket para a série local", () => {
     const payload = (await h.pool.query("select payload from activity_events where subject_id = $1 and kind = 'ticket.updated'", [other.id])).rows[0].payload;
     expect(payload).toEqual(similar);
   });
+
+  it("o previousKey do evento ticket.made_local não é reescrito pela troca de outro ticket que herdou o número", async () => {
+    const a = await http({ title: "A" });
+    await svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, a.id));
+    const reused = await createVia({ number: a.number }); // a origem reusa o número antigo
+    expect(reused.key).toBe(a.key);
+    await svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, reused.id));
+    const marker = (await h.pool.query("select payload from activity_events where subject_id = $1 and kind = 'ticket.made_local'", [a.id])).rows[0].payload;
+    expect(marker.previousKey).toBe(a.key);
+  });
 });

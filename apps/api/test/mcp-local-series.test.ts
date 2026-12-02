@@ -35,6 +35,8 @@ describe("série local pelo MCP", () => {
     expect((await call(token, "create_ticket", { title: "Os dois", local: true, number: 60 })).isError).toBe(true);
     expect((await call(token, "create_ticket", { title: "Zero", number: 0 })).isError).toBe(true);
     expect((await call(token, "create_ticket", { title: "Grande", number: 2147483648 })).isError).toBe(true);
+    expect((await call(token, "create_ticket", { title: "Grande 2", number: 1000000000 })).isError).toBe(true);
+    expect((await call(token, "create_ticket", { title: "No teto", number: 999999999 })).json).toMatchObject({ key: "PRIV-999999999" });
     // Sem opção, o projeto com série local cria na série local.
     expect((await call(token, "create_ticket", { title: "Sem opção" })).json).toMatchObject({ key: "PRIV-L2" });
   });
@@ -111,5 +113,29 @@ describe("série local pelo MCP", () => {
     const row = (await h.rows("select id from tickets where project_id = $1 and number = 3 and not local", [priv()]))[0] as { id: string };
     await h.pool.query("insert into ticket_external_refs (org_id, ticket_id, project_id, provider, kind, external_id, source_snapshot, applied_snapshot) values ($1,$2,$3,'linear','issue','i-3','{}','{}')", [ORG, row.id, priv()]);
     failed(await call(token, "make_ticket_local", { key: "PRIV-3" }), "ticket_has_origin");
+  });
+
+  it("requestId: repetir create_ticket com number ou local devolve o mesmo ticket, mesmo com muitos tickets de número maior; conteúdo diferente é recusado", async () => {
+    const token = await setup();
+    await call(token, "create_ticket", { title: "Liga a série", local: true });
+    const first = await call(token, "create_ticket", { title: "Escolhido", number: 5000, requestId: "req-number-1" });
+    expect(first.json).toMatchObject({ key: "PRIV-5000" });
+    const localFirst = await call(token, "create_ticket", { title: "Local", local: true, requestId: "req-local-1" });
+    expect(localFirst.json).toMatchObject({ key: "PRIV-L2" });
+    const person = (await h.rows("select created_by_person_id p from tickets where project_id = $1 limit 1", [priv()]))[0] as { p: string };
+    await h.pool.query(
+      "insert into tickets (org_id, project_id, number, title, created_by_person_id) select $1, $2, 6000 + g, 'Antigo ' || g, $3 from generate_series(1, 700) g",
+      [ORG, priv(), person.p],
+    );
+    await h.pool.query("insert into tickets (org_id, project_id, number, local, title, created_by_person_id) select $1, $2, 100 + g, true, 'L ' || g, $3 from generate_series(1, 700) g", [ORG, priv(), person.p]);
+    const again = await call(token, "create_ticket", { title: "Escolhido", number: 5000, requestId: "req-number-1" });
+    expect(again.isError, again.text).toBe(false);
+    expect(again.json).toMatchObject({ key: "PRIV-5000" });
+    const localAgain = await call(token, "create_ticket", { title: "Local", local: true, requestId: "req-local-1" });
+    expect(localAgain.isError, localAgain.text).toBe(false);
+    expect(localAgain.json).toMatchObject({ key: "PRIV-L2" });
+    expect(Number((await h.rows("select count(*) n from tickets where project_id = $1 and title = 'Local'", [priv()]))[0]?.n)).toBe(1);
+    // O mesmo requestId com outro número é outro pedido.
+    expect((await call(token, "create_ticket", { title: "Escolhido", number: 5001, requestId: "req-number-1" })).isError).toBe(true);
   });
 });
