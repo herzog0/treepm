@@ -122,9 +122,24 @@ export function readGolden(name: string): unknown {
 }
 
 /** Compara com o arquivo guardado (gerado pelo código de antes da mudança); `UPDATE_GOLDEN=1` regrava. Ordem de chaves e de listas conta. */
+/**
+ * `local` (ADR 0074, série local) veio depois das referências de ouro: os projetos de medição só têm tickets da série da origem, então
+ * todo `local` é falso; ele sai antes de comparar. As referências não são regravadas.
+ */
+function withoutLocalFlag(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutLocalFlag);
+  if (typeof value !== "object" || value === null) return value;
+  const rest: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value)) {
+    if (key === "local" && typeof inner === "boolean") expect(inner, "só a série da origem aqui").toBe(false);
+    else rest[key] = withoutLocalFlag(inner);
+  }
+  return rest;
+}
+
 export function expectGolden(name: string, actual: unknown, omit: readonly string[] = []): void {
   const file = resolve(GOLDEN_DIR, `${name}.json`);
-  const text = JSON.stringify(process.env["UPDATE_GOLDEN"] === "1" ? actual : withoutDueDate(actual));
+  const text = JSON.stringify(process.env["UPDATE_GOLDEN"] === "1" ? actual : withoutLocalFlag(withoutDueDate(actual)));
   if (process.env["UPDATE_GOLDEN"] === "1") {
     mkdirSync(GOLDEN_DIR, { recursive: true });
     writeFileSync(file, `${text}\n`);
