@@ -93,3 +93,16 @@ O número que sai pelas respostas (`number`) continua existindo; ganha ao lado `
 - Num projeto com série local, o ticket que alguém cria à mão sai como `ABC-L9`. É coerente (ele não existe na origem), mas é novidade para quem cria.
 - Um pai local que perde todos os filhos vira folha e entra na fila como trabalho. É a regra geral da ADR 0068; quem não quer, apaga o pai vazio.
 - A chave deixa de ser "projeto, hífen, número" em todo o código: quem lê ou monta chave passa por um lugar só.
+
+## Como ficou
+
+Implementado na branch `feat/serie-local` (migration `0054_local_series`).
+
+- **Banco.** `tickets.local` (falso = série da origem; todo ticket existente fica nela) e unicidade por organização, projeto, série e número. `projects.uses_local_series` (desligada por padrão) e `projects.next_local_ticket_number` (começa em 1, `check >= 1`). A migration é compatível com o servidor anterior: ele não lê as colunas novas, e o ticket que cria cai na série da origem pelo `DEFAULT`. A migration também dá `UPDATE ("payload")` em `activity_events` ao papel da aplicação, só para a reescrita de chave do item 5 (a tabela era só de inserção).
+- **Chave num lugar só.** `packages/domain/src/ticket-key.ts`: `formatTicketKey`, `parseTicketKey`, `ticketKeyNumberText`, `compareTicketNumbers` e `TICKET_KEY_PATTERN`. `scanTicketKeys` (menções), a busca (`L3` acha só a local; `3` acha só a da origem), a ordem dos irmãos, a fila e o play passam por ela. `ticketRefsIn` (nome de branch e PR do GitHub) lê `abc-12` e `abc-l3`.
+- **Reserva de número.** `TicketsService.allocateNumbers(tx, project, count, choice)` com `choice` = `auto` (a série do projeto), `local` (liga a série), `origin` (a importação do produto, que não liga nada) ou `{ number }` (número escolhido: `number_requires_local_series`, `number_in_use`; o contador da origem passa do número escolhido). Rota de lista, conversa e `createParentAndMove` usam `auto`.
+- **MCP.** `create_ticket` ganha `local` e `number` (`local` com `number` é recusado). Chaves `PROJ-L3` valem em `key`, `parent`, `dependsOn`, `under` e `after`. Nova ferramenta `make_ticket_local` (`TicketsService.makeLocal`): próximo número local, descrições do projeto e chaves guardadas como texto no histórico reescritas na mesma transação (só a chave inteira: `ABC-1` não mexe em `ABC-10`), evento `ticket.made_local` com `previousKey`. Recusas: `ticket_already_local` e `ticket_has_origin`.
+- **Respostas.** Onde saía `number`, sai também `local`; `key` sai pronta do servidor. A página de ideias, o resumo do ticket, as listas e o `after` da paginação carregam a série.
+- **Tela.** Nenhum desenho novo; a chave pronta do servidor aparece onde a chave aparecia.
+
+**Fora desta entrega (ver o relatório):** a ferramenta local `placement:rebuild` ainda aceita só `--number` numérico; a cobertura de teste da recusa `ticket_has_origin` e das telas com chave local não foi escrita; a leitura por número em `linear-import.service.ts` (cursor de menções) segue só na série da origem, como a importação do produto.

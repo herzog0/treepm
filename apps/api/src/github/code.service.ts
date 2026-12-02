@@ -1,6 +1,6 @@
 import { ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { ticketNumbersIn } from "@treepm/domain";
+import { ticketRefsIn } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
 import { parseOutput } from "../common/zod.js";
@@ -190,11 +190,11 @@ export class CodeService {
     if (locked.length === 0) return null;
 
     const now = new Date();
-    const tickets = new Map<number, string>();
+    const tickets = new Map<string, string>();
     if (branches.changed || pulls.changed) {
-      for (const ticket of await tx.ticket.findMany({ where: { orgId, projectId }, select: { id: true, number: true, local: true } })) tickets.set(ticket.number, ticket.id);
+      for (const ticket of await tx.ticket.findMany({ where: { orgId, projectId }, select: { id: true, number: true, local: true } })) tickets.set(`${ticket.local}:${ticket.number}`, ticket.id);
     }
-    const idsFor = (...texts: string[]) => [...new Set(texts.flatMap((text) => ticketNumbersIn(text, project.key)))].sort((a, b) => a - b).flatMap((number) => tickets.get(number) ?? []);
+    const idsFor = (...texts: string[]) => [...new Set(texts.flatMap((text) => ticketRefsIn(text, project.key).map((ref) => `${ref.local}:${ref.number}`)))].flatMap((key) => tickets.get(key) ?? []);
 
     if (branches.changed) {
       const desired: Desired[] = [];

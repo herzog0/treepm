@@ -85,6 +85,7 @@ describe("search", () => {
       id: ids.get(`${OPEN()}#2`),
       key: "OPEN-2",
       number: 2,
+      local: false,
       title: "Relatório de vendas",
       descriptionExcerpt: "",
       status: "todo",
@@ -292,7 +293,7 @@ describe("list", () => {
     const first = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 3 }));
     expect(nums(first)).toEqual([1, 2, 3]);
     expect(first.truncated).toBe(true);
-    expect(first.after).toBe(3);
+    expect(first.after).toEqual({ number: 3, local: false });
     const second = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 3, after: first.after ?? { number: 0, local: false } }));
     expect(nums(second)).toEqual([4, 5, 6]);
     const last = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 3, after: second.after ?? { number: 0, local: false } }));
@@ -310,7 +311,7 @@ describe("list", () => {
     expect(byDefault.truncated).toBe(true);
     const huge = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 10_000 }));
     expect(huge.tickets).toHaveLength(200);
-    expect(huge.after).toBe(200);
+    expect(huge.after).toEqual({ number: 200, local: false });
     const exact = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 200, after: { number: 5, local: false } }));
     expect(exact.tickets).toHaveLength(200);
     expect(exact.truncated).toBe(false);
