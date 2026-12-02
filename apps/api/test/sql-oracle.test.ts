@@ -102,8 +102,8 @@ async function compare(plan: BigProjectPlan, label: string): Promise<{ withProgr
     expect(branch!.ideaRoot?.id ?? null, `${label}: raiz de ideia de ${row.number}`).toBe(rootId);
     if (rootId) {
       const root = byId.get(rootId)!;
-      expect(branch!.ideaRoot).toEqual({ id: rootId, number: root.number, stage: root.idea_stage });
-      expect(ideaMap.get(row.id), `${label}: ideasOf ${row.number}`).toEqual(rootId === row.id ? { kind: "root", stage: root.idea_stage } : { kind: "inside", rootNumber: root.number });
+      expect(branch!.ideaRoot).toEqual({ id: rootId, number: root.number, local: false, stage: root.idea_stage });
+      expect(ideaMap.get(row.id), `${label}: ideasOf ${row.number}`).toEqual(rootId === row.id ? { kind: "root", stage: root.idea_stage } : { kind: "inside", rootNumber: root.number, rootLocal: false });
     } else {
       expect(ideaMap.has(row.id), `${label}: ideasOf ${row.number} fora de ideia`).toBe(false);
     }

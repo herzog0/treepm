@@ -73,7 +73,7 @@ const tx = <T>(fn: (client: PrismaClient) => Promise<T>): Promise<T> => owner.$t
 describe("papel dono (sem RLS), dois tenants com tickets de mesmo id: a consulta não atravessa", () => {
   it("raiz de ideia: em A a folha não está em ideia; em B está, sob a raiz de B", async () => {
     expect(await tx((c) => ideaRootOfTicket(c, scopeA, LEAF))).toBeNull();
-    expect(await tx((c) => ideaRootOfTicket(c, scopeB, LEAF))).toEqual({ id: ROOT, number: 1, stage: "ready" });
+    expect(await tx((c) => ideaRootOfTicket(c, scopeB, LEAF))).toEqual({ id: ROOT, number: 1, local: false, stage: "ready" });
   });
 
   it("raiz de ideia: um escopo com a organização errada não enxerga o ticket", async () => {
@@ -88,8 +88,8 @@ describe("papel dono (sem RLS), dois tenants com tickets de mesmo id: a consulta
     expect(a.get(MID)).toEqual({ progress: { done: 1, total: 2, excluded: 0, ideas: 0 }, ideaRoot: null, prioritySource: null, place: null, early: { mark: null, vetoed: false } });
     expect(a.get(LEAF)).toEqual({ progress: null, ideaRoot: null, prioritySource: null, place: null, early: { mark: null, vetoed: false } });
     const b = await tx((c) => readBranchOf(c, scopeB, [ROOT, MID, LEAF]));
-    expect(b.get(ROOT)).toEqual({ progress: { done: 0, total: 0, excluded: 0, ideas: 0 }, ideaRoot: { id: ROOT, number: 1, stage: "ready" }, prioritySource: null, place: null, early: { mark: null, vetoed: false } });
-    expect(b.get(MID)?.ideaRoot).toEqual({ id: ROOT, number: 1, stage: "ready" });
+    expect(b.get(ROOT)).toEqual({ progress: { done: 0, total: 0, excluded: 0, ideas: 0 }, ideaRoot: { id: ROOT, number: 1, local: false, stage: "ready" }, prioritySource: null, place: null, early: { mark: null, vetoed: false } });
+    expect(b.get(MID)?.ideaRoot).toEqual({ id: ROOT, number: 1, local: false, stage: "ready" });
     expect(b.get(LEAF)?.progress).toEqual({ done: 0, total: 0, excluded: 0, ideas: 0 });
     expect([...(await tx((c) => readProgressOf(c, scopeA, [LEAF]))).keys()]).toEqual([]);
   });
@@ -106,7 +106,7 @@ describe("papel dono (sem RLS), dois tenants com tickets de mesmo id: a consulta
     const inB = await tx((c) => queries.ideasOf(c, scopeB, [LEAF, MID, ROOT]));
     expect([...inB.keys()].sort()).toEqual([LEAF, MID, ROOT].sort());
     expect(inB.get(ROOT)).toEqual({ kind: "root", stage: "ready" });
-    expect(inB.get(LEAF)).toEqual({ kind: "inside", rootNumber: 1 });
+    expect(inB.get(LEAF)).toEqual({ kind: "inside", rootNumber: 1, rootLocal: false });
   });
 
   it("caminho de ancestrais do MCP: só os de A", async () => {
