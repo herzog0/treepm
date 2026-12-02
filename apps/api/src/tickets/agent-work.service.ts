@@ -143,13 +143,13 @@ export class AgentWorkService {
     await touchProjectVersion(tx, projectId); // ADR 0046: marca; o toque sai no fim da transação (a consulta do lote segue sendo uma só).
     const rows = await tx.$queryRaw<{ id: string; number: number; local: boolean; key: string; until: Date }[]>`
       with marked as (
-        select id, number, agent_work_until as until from tickets
+        select id, number, local, agent_work_until as until from tickets
         where project_id = ${projectId}::uuid and agent_work_until is not null order by id for update
       ), cleared as (
         update tickets set agent_work_started_at = null, agent_work_until = null, agent_work_person_id = null, agent_work_note = null
         from marked where tickets.id = marked.id returning tickets.id
       )
-      select marked.id, marked.number, projects.key, marked.until
+      select marked.id, marked.number, marked.local, projects.key, marked.until
       from marked join cleared on cleared.id = marked.id join projects on projects.id = ${projectId}::uuid`;
     const now = this.clock.now();
     await this.activity.recordMany(
@@ -169,7 +169,7 @@ export class AgentWorkService {
   private async clearMarkers(tx: TenantClient, principal: Principal, projectKey: string, ids: readonly string[], reason: AgentWorkEndReason): Promise<void> {
     if (ids.length === 0) return;
     const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; local: boolean; started: Date | null; until: Date | null }[]>`
-      select id, project_id, number, agent_work_started_at as started, agent_work_until as until
+      select id, project_id, number, local, agent_work_started_at as started, agent_work_until as until
       from tickets where id = any(${[...ids]}::uuid[]) and agent_work_until is not null order by id for update`;
     const now = this.clock.now();
     for (const row of rows) {

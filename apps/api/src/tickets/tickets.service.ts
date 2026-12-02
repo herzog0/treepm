@@ -726,7 +726,7 @@ export class TicketsService {
       if (fresh.length > 0) {
         // `order by` com `for update`: as linhas são travadas na ordem em que saem.
         const rows = await tx.$queryRaw<AncestorRow[]>`
-          select id, parent_id, status, idea_stage, number from tickets
+          select id, parent_id, status, idea_stage, number, local from tickets
           where org_id = ${project.orgId} and project_id = ${project.id}::uuid and id = any(${fresh}::uuid[])
           order by id for update`;
         for (const row of rows) locked.set(row.id, row);

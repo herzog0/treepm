@@ -165,7 +165,7 @@ export class ConversationService {
     const wanted = [...new Set(ids)];
     if (wanted.length === 0) return new Map();
     const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; local: boolean; title: string; status: string; key: string; archived: boolean; blocked: boolean }[]>`
-      select t.id, t.project_id, t.number, t.title, t.status, p.key, (p.archived_at is not null) as archived,
+      select t.id, t.project_id, t.number, t.local, t.title, t.status, p.key, (p.archived_at is not null) as archived,
              -- Bloqueado (ADR 0068, seção 5): aberto com impedimento marcado, a mesma regra de isBlocked e de readSummaryRows. Só o fato: o motivo não é lido.
              (t.impediment_reason is not null and t.status not in ('done', 'cancelled')) as blocked
       from tickets t join projects p on p.org_id = t.org_id and p.id = t.project_id

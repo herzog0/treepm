@@ -2242,7 +2242,7 @@ export class LinearImportService {
     let currentParent = new Map<string, string | null>();
     if (wanted.length > 0) {
       // A floresta inteira do projeto: a profundidade e o ciclo contam a partir da raiz de verdade, não do destino.
-      const rows = await tx.$queryRaw<{ id: string; parent_id: string | null; status: string; number: number }[]>`select id, parent_id, status, number from tickets where org_id = ${orgId} and project_id = ${project.id}::uuid`;
+      const rows = await tx.$queryRaw<{ id: string; parent_id: string | null; status: string; number: number; local: boolean }[]>`select id, parent_id, status, number, local from tickets where org_id = ${orgId} and project_id = ${project.id}::uuid`;
       // O que alguém arrumou à mão fica (ADR 0060, seção 5): só desce o ticket criado NESTA rodada, ou cujo pai atual ainda é o que a
       // importação deu a ele (`applied_snapshot.parentId`). Ticket movido no TreePM fica onde está e conta em `keptMoved`.
       currentParent = new Map(rows.map((row) => [row.id, row.parent_id]));
@@ -2319,7 +2319,7 @@ export class LinearImportService {
         const intoIdea = await this.parentsInIdeas(tx, project, [...new Set(moves.map((move) => move.parentId))]);
         for (const move of moves) {
           if (stayed.has(move.id) || !existed.has(move.id) || fromParent.get(move.id) === move.parentId) continue;
-          await this.recordParentMove(tx, principal, project, run, info.get(move.id)?.number ?? 0, move.id, fromParent.get(move.id) ?? null, move.parentId);
+          await this.recordParentMove(tx, principal, project, run, info.get(move.id) ?? { number: 0, local: false }, move.id, fromParent.get(move.id) ?? null, move.parentId);
           // Entrando numa ideia o marcador da IA acaba junto, com a subárvore (como em `updateTicket`).
           if (intoIdea.has(move.parentId)) await this.agentWork.clearSubtree(tx, principal, project, move.id, "idea");
         }
@@ -2339,11 +2339,11 @@ export class LinearImportService {
       // Já travados com os movidos, quando há movidos; senão, aqui, pela mesma ordem única.
       await this.tickets.lockTicketSet(tx, project, { ids: toRoot, ancestorsOf: toRoot.map((id) => currentParent.get(id) ?? null) });
       await tx.$executeRaw`update tickets set parent_id = null, updated_at = now() where org_id = ${orgId} and id = any(${toRoot}::uuid[])`;
-      const numbers = new Map((await tx.ticket.findMany({ where: { id: { in: toRoot } }, select: { id: true, number: true, local: true } })).map((row) => [row.id, row.number] as const));
+      const numbers = new Map((await tx.ticket.findMany({ where: { id: { in: toRoot } }, select: { id: true, number: true, local: true } })).map((row) => [row.id, row] as const));
       counts.overwritten += await this.markOverwritten(tx, orgId, run.id, toRoot.filter((id) => overwriting.has(id)));
       for (const id of toRoot) {
         touchedByMoves.add(id);
-        if (existed.has(id)) await this.recordParentMove(tx, principal, project, run, numbers.get(id) ?? 0, id, fromParent.get(id) ?? null, null);
+        if (existed.has(id)) await this.recordParentMove(tx, principal, project, run, numbers.get(id) ?? { number: 0, local: false }, id, fromParent.get(id) ?? null, null);
       }
       counts.parentsLinked += toRoot.length;
       await touchProjectVersion(tx, project.id);
@@ -2375,12 +2375,12 @@ export class LinearImportService {
   }
 
   /** O evento automático de uma mudança de pai de ticket que já existia (o mesmo `ticket.updated` de uma edição), sem notificar ninguém. */
-  private async recordParentMove(tx: TenantClient, principal: Principal, project: ProjectRow, run: RunRow, number: number, ticketId: string, from: string | null, to: string | null): Promise<void> {
+  private async recordParentMove(tx: TenantClient, principal: Principal, project: ProjectRow, run: RunRow, ticket: { number: number; local: boolean }, ticketId: string, from: string | null, to: string | null): Promise<void> {
     await this.activity.record(tx, principal, {
       kind: "ticket.updated",
       subjectType: "ticket",
       subjectId: ticketId,
-      payload: { key: `${project.key}-${number}`, fields: ["parentId"], parentId: { from, to }, automatic: true, source: "linear_reimport", runId: run.id },
+      payload: { key: formatTicketKey(project.key, ticket), fields: ["parentId"], parentId: { from, to }, automatic: true, source: "linear_reimport", runId: run.id },
     });
   }
 

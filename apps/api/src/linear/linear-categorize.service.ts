@@ -105,7 +105,7 @@ export class LinearCategorizeService {
   private async candidates(tx: TenantClient, project: ProjectRow, live: ReadonlySet<string>): Promise<Candidate[]> {
     const orgId = project.orgId;
     const rows = await tx.$queryRaw<Candidate[]>`
-      select t.id, t.number, t.parent_id as "parentId" from ticket_external_refs r join tickets t on t.org_id = r.org_id and t.id = r.ticket_id
+      select t.id, t.number, t.local, t.parent_id as "parentId" from ticket_external_refs r join tickets t on t.org_id = r.org_id and t.id = r.ticket_id
        where r.org_id = ${orgId} and r.project_id = ${project.id}::uuid and r.provider = ${PROVIDER} and r.missing_since is null
          and (r.applied_snapshot->>'parentId') is not distinct from t.parent_id::text
          and (t.parent_id is null or not exists (select 1 from ticket_external_refs p where p.org_id = t.org_id and p.ticket_id = t.parent_id and p.provider = ${PROVIDER}))
@@ -261,7 +261,7 @@ export class LinearCategorizeService {
         await tx.externalCategorizeItem.updateMany({ where: { orgId, id: item.id, state: "pending" }, data: { state: "skipped", decidedAt: new Date() } });
         return { view: await this.view(tx, await this.finish(tx, run)) };
       }
-      const [row] = await tx.$queryRaw<{ title: string; description: string; number: number }[]>`select title, description, number from tickets where org_id = ${orgId} and id = ${item.ticketId}::uuid`;
+      const [row] = await tx.$queryRaw<{ title: string; description: string; number: number }[]>`select title, description, number, local from tickets where org_id = ${orgId} and id = ${item.ticketId}::uuid`;
       return { work: { run, item, tree, ticket: row as { title: string; description: string; number: number } } };
     });
   }
