@@ -4,7 +4,7 @@ import { personLink } from "@treepm/domain";
 import { descriptionExtensions, prepareDescription, readMarkdown } from "../ticket/description/markdown.js";
 
 const ID = "6f1c2c1e-3b0e-4a57-9f55-0d2a5c1f7a10";
-const known = new Set(["TREEPM-1", "TREEPM-2"]);
+const known = new Set(["TREEPM-1", "TREEPM-2", "TREEPM-L3"]);
 
 const open = (markdown: string, exists: (key: string) => boolean = (key) => known.has(key)) => {
   const editor = new Editor({ extensions: descriptionExtensions({ ticketExists: exists, people: true }), content: prepareDescription(markdown, exists, true), contentType: "markdown" });
@@ -21,6 +21,13 @@ describe("ticket mention node", () => {
     const { editor, text } = open("veja #TREEPM-1 agora");
     expect(types(editor)).toEqual(["paragraph", "ticketMention:TREEPM-1"]);
     expect(text()).toBe("veja #TREEPM-1 agora");
+  });
+
+  it("reads #KEY of the local series (ABC-L3) as a mention of the right ticket, and not the origin ticket with the same number", () => {
+    const { editor, text } = open("veja #TREEPM-L3 e #TREEPM-3");
+    expect(types(editor)).toEqual(["paragraph", "ticketMention:TREEPM-L3"]);
+    expect(text()).toBe("veja #TREEPM-L3 e #TREEPM-3");
+    expect(open("só #TREEPM-L3").text()).toBe("só #TREEPM-L3");
   });
 
   it("reads the old bare key of an existing ticket as a mention (once prepared) and saves it with #", () => {

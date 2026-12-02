@@ -2,6 +2,8 @@
 export interface SearchableTicket {
   readonly key: string;
   readonly number: number;
+  /** Da série local (`ABC-L3`); falso na série da origem. */
+  readonly local: boolean;
   readonly title: string;
   readonly descriptionExcerpt: string;
   /** As chaves que o ticket tem ou teve no provedor externo (ADR 0061): batem como a chave, para uma palavra só. */
@@ -60,13 +62,16 @@ export function searchTickets<T extends SearchableTicket>(text: string, tickets:
   if (words.length === 0 || limit <= 0) return [];
   const needle = words.join(" ");
   const single = words.length === 1;
-  const numeric = single && /^\d+$/.test(needle) ? Number(needle) : null;
+  // Só o número casa com a série da origem; `L3` (com a letra) casa com a série local.
+  const numeric = single ? /^(l?)(\d+)$/.exec(needle) : null;
+  const numericLocal = numeric !== null && numeric[1] === "l";
+  const numericValue = numeric === null ? null : Number(numeric[2]);
   const tiers: T[][] = [[], [], [], []];
   for (const ticket of tickets) {
     const folded = foldedOf(ticket);
     const title = folded.title;
     const tier =
-      single && ((folded.key ??= foldForSearch(ticket.key)) === needle || (numeric !== null && ticket.number === numeric) || (ticket.externalKeys !== undefined && ticket.externalKeys.some((external) => foldForSearch(external) === needle)))
+      single && ((folded.key ??= foldForSearch(ticket.key)) === needle || (numericValue !== null && ticket.number === numericValue && ticket.local === numericLocal) || (ticket.externalKeys !== undefined && ticket.externalKeys.some((external) => foldForSearch(external) === needle)))
         ? 0
         : title.startsWith(needle)
           ? 1

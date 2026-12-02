@@ -13,6 +13,13 @@ Uma unidade de trabalho de um projeto. Tem no máximo um **Pai**.
 O **Ticket** de que outro faz parte. Diz escopo, nunca ordem nem dono.
 _Evite_: épico, grupo, pasta
 
+**Origem**:
+A ferramenta de fora de onde um projeto foi importado.
+
+**Ticket local**:
+Um **Ticket** criado aqui num projeto que veio de uma **Origem**. A chave dele tem um `L` antes do número, para não se passar por item da **Origem** nem ocupar um número dela. Pode ser **Pai** ou **Folha**.
+_Evite_: agrupador, nó local, ticket inventado
+
 **Folha**:
 Um **Ticket** sem filhos. Só a folha tem situação própria; a do **Pai** é calculada.
 

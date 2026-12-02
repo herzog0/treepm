@@ -43,6 +43,7 @@ import { conversationDryRunCommand } from "./placement-rebuild/conversation-dry-
 import { exitAfterFlush, log } from "./placement-rebuild/output.js";
 import { summaryRegenerateCommand, summaryShowCommand } from "./placement-rebuild/summary-commands.js";
 import { testPersonCreateCommand, testPersonListCommand } from "./placement-rebuild/test-person-commands.js";
+import type { TicketRef } from "./placement-rebuild/ticket-commands.js";
 import { TicketCommandError, relationsRebuildCommand, ticketCreateCommand, ticketListCommand, ticketShowCommand, ticketUpdateCommand } from "./placement-rebuild/ticket-commands.js";
 
 /** Comandos de ticket: só as rotas da API, sem IA e sem arquivos de `--dir`. Recusa da API: código e mensagem, sem pilha, saída 1. */
@@ -71,8 +72,8 @@ async function runTicketCommand(command: TicketRouteCommand, options: CliOptions
     } else if (command === "test-person-create") await testPersonCreateCommand(ctx, options.name as string);
     else if (command === "test-person-list") await testPersonListCommand(ctx);
     else if (command === "ticket-list") await ticketListCommand(ctx, options.json ?? false);
-    else if (command === "ticket-show") await ticketShowCommand(ctx, options.number as number);
-    else if (command === "summary-show") await summaryShowCommand({ ...ctx, sleep: (ms) => sleep(ms) }, options.number as number);
+    else if (command === "ticket-show") await ticketShowCommand(ctx, options.number as TicketRef);
+    else if (command === "summary-show") await summaryShowCommand({ ...ctx, sleep: (ms) => sleep(ms) }, options.number as TicketRef);
     else if (command === "summary-regenerate") {
       await summaryRegenerateCommand(
         { ...ctx, sleep: (ms) => sleep(ms), ...(options.dir ? { dir: resolve(options.dir) } : {}) },
@@ -97,7 +98,7 @@ async function runTicketCommand(command: TicketRouteCommand, options: CliOptions
       });
     } else {
       await ticketUpdateCommand(ctx, {
-        number: options.number as number,
+        number: options.number as TicketRef,
         ...(options.status ? { status: options.status } : {}),
         ...(options.title !== undefined ? { title: options.title } : {}),
         ...(options.descriptionFile ? { descriptionFile: options.descriptionFile } : {}),

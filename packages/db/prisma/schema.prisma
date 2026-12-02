@@ -201,6 +201,9 @@ model Project {
   visibility       ProjectVisibility @default(organization)
   archivedAt       DateTime?         @map("archived_at") @db.Timestamptz(3)
   nextTicketNumber Int               @default(1) @map("next_ticket_number")
+  /// Série local (ADR 0074): liga sozinha e não desliga; com ela, o ticket criado sem número é local (`ABC-L3`). O contador local começa em 1 (check no banco: >= 1).
+  usesLocalSeries  Boolean           @default(false) @map("uses_local_series")
+  nextLocalTicketNumber Int          @default(1) @map("next_local_ticket_number")
   /// Versão da lista de tickets (ADR 0046): contador incrementado em 1 pelo toque do fim da transação, sem relógio.
   ticketsVersion   BigInt            @default(0) @map("tickets_version")
   createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -261,6 +264,8 @@ model Ticket {
   id                 String    @default(dbgenerated("app_uuid_v7()")) @db.Uuid
   projectId          String    @map("project_id") @db.Uuid
   number             Int
+  /// Série do número (ADR 0074): falso = série da origem (`ABC-12`), verdadeiro = série local (`ABC-L3`). O número é único por projeto e série.
+  local              Boolean   @default(false)
   parentId           String?   @map("parent_id") @db.Uuid
   title              String
   description        String    @default("")
@@ -322,7 +327,7 @@ model Ticket {
 
   @@id([orgId, id])
   @@unique([orgId, projectId, id])
-  @@unique([orgId, projectId, number])
+  @@unique([orgId, projectId, local, number])
   @@index([orgId, projectId, parentId])
   @@map("tickets")
 }

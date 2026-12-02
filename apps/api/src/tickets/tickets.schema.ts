@@ -125,6 +125,8 @@ export const ticketSummarySchema = z.object({
   id: z.string(),
   projectId: z.string(),
   number: z.number(),
+  /** Da série local (ADR 0074): a chave é `ABC-L3`. Quem identifica ticket usa `key`. */
+  local: z.boolean(),
   key: z.string(),
   parentId: z.string().nullable(),
   title: z.string(),
@@ -152,6 +154,7 @@ export const ticketSummarySchema = z.object({
 export const ideaListItemSchema = z.object({
   id: z.string(),
   number: z.number(),
+  local: z.boolean(),
   key: z.string(),
   title: z.string(),
   stage: ideaStageSchema,

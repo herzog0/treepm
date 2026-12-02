@@ -88,6 +88,7 @@ export const activityEntrySchema = z.discriminatedUnion("type", [
    * `via` foi uma pessoa, e ficou o veto), `dependency` (espera nova), `finished` (concluído ou cancelado) ou `child` (ganhou filho).
    */
   z.object({ ...base, type: z.literal("early_start_marked") }),
+  z.object({ ...base, type: z.literal("made_local"), previousKey: z.string() }),
   z.object({ ...base, type: z.literal("early_start_cleared"), cause: z.enum(["removed", "dependency", "finished", "child"]) }),
   z.object({ ...base, type: z.literal("dependency_removed"), ticket: ticketRefSchema }),
   /** "Relacionado a" tirado (ADR 0061, fatia 3): o outro ticket. */

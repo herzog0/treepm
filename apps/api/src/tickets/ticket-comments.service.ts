@@ -1,6 +1,6 @@
 import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { Prisma, TenantClient } from "@treepm/db";
-import { canEditComment, canRemoveComment } from "@treepm/domain";
+import { canEditComment, canRemoveComment, formatTicketKey } from "@treepm/domain";
 import type { Actor } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
@@ -136,7 +136,7 @@ export class TicketCommentsService {
       kind: "ticket.comment_added",
       subjectType: "ticket",
       subjectId: ticketId,
-      payload: { key: `${project.key}-${ticket.number}`, commentId: row.id, ...this.contributionPart(row) },
+      payload: { key: formatTicketKey(project.key, ticket), commentId: row.id, ...this.contributionPart(row) },
     });
     return this.entry(principal, project, row);
   }
@@ -156,7 +156,7 @@ export class TicketCommentsService {
       kind: "ticket.comment_edited",
       subjectType: "ticket",
       subjectId: ticket.id,
-      payload: { key: `${project.key}-${ticket.number}`, commentId, ...this.contributionPart(comment) },
+      payload: { key: formatTicketKey(project.key, ticket), commentId, ...this.contributionPart(comment) },
     });
     return this.entry(principal, project, { ...comment, body, editedAt });
   }
@@ -178,7 +178,7 @@ export class TicketCommentsService {
       kind: "ticket.comment_removed",
       subjectType: "ticket",
       subjectId: ticket.id,
-      payload: { key: `${project.key}-${ticket.number}`, commentId, ...this.contributionPart(comment) },
+      payload: { key: formatTicketKey(project.key, ticket), commentId, ...this.contributionPart(comment) },
     });
   }
 
@@ -218,7 +218,7 @@ export class TicketCommentsService {
 
   /** Inexistente, de outra organização (RLS) ou de projeto privado sem papel: todos viram o mesmo 404. */
   private async visibleTicket(tx: TenantClient, actor: Actor, id: string) {
-    const ticket = await tx.ticket.findFirst({ where: { id }, select: { id: true, projectId: true, number: true } });
+    const ticket = await tx.ticket.findFirst({ where: { id }, select: { id: true, projectId: true, number: true, local: true } });
     if (!ticket) throw new NotFoundException("Ticket não encontrado.");
     const project = await tx.project.findFirst({ where: { id: ticket.projectId } });
     if (!project || !this.authorization.canView(actor, project)) throw new NotFoundException("Ticket não encontrado.");

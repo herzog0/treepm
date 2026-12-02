@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ticketNumbersIn } from "./code-links.js";
+import { ticketNumbersIn, ticketRefsIn } from "./code-links.js";
 
 describe("ticketNumbersIn", () => {
   it.each([
@@ -42,5 +42,14 @@ describe("ticketNumbersIn", () => {
 
   it("repete o limite de palavra depois de vírgula, barra e outros separadores", () => {
     expect(ticketNumbersIn("a/TREEPM-1,TREEPM-2;TREEPM-3.", "TREEPM")).toEqual([1, 2, 3]);
+  });
+});
+
+describe("ticketRefsIn (ADR 0074)", () => {
+  it("finds origin and local keys, ignoring case, origin first", () => {
+    expect(ticketRefsIn("feat/abc-l3-fix and ABC-12, abc-12", "ABC")).toEqual([{ number: 12, local: false }, { number: 3, local: true }]);
+  });
+  it("does not take a longer word or a glued letter as a key", () => {
+    expect(ticketRefsIn("xabc-l3 abc-lx3 abc-l", "ABC")).toEqual([]);
   });
 });

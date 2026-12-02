@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { descriptionExcerpt, fuseBy, RELATED_SHORTLIST, triageRelated } from "@treepm/domain";
+import { descriptionExcerpt, fuseBy, RELATED_SHORTLIST, triageRelated, compareTicketNumbers } from "@treepm/domain";
 import type { FusionRule } from "@treepm/domain";
 import { branchTexts } from "./branch-text.js";
 import { searchPlacement } from "./placement-search.js";
@@ -21,7 +21,7 @@ export const RELATED_TIMEOUT_MS = 20_000;
 /** Teto da pergunta de escolha entre ramos; ela usa o que sobrou do prazo da descida (30 s), então o total descida + escolha não passa de 30 s. */
 export const CHOICE_TIMEOUT_MAX_MS = 10_000;
 
-export type TreeTicket = { id: string; parentId: string | null; number: number; title: string; description: string; status: string };
+export type TreeTicket = { id: string; parentId: string | null; number: number; local: boolean; title: string; description: string; status: string };
 /**
  * A árvore do projeto como a procura a vê (já sem ideias, ADR 0043) e as notas escritas por pessoa, por ticket. Uma leitura
  * de cada por procura; o texto de cada candidato é montado daqui (ADR 0052), nada é guardado nem escrito.
@@ -39,7 +39,7 @@ export class PlacementService {
 
   private context(snapshot: PlacementSnapshot) {
     const childrenOf = new Map<string | null, TreeTicket[]>();
-    for (const ticket of [...snapshot.tickets].sort((a, b) => a.number - b.number)) {
+    for (const ticket of [...snapshot.tickets].sort(compareTicketNumbers)) {
       const list = childrenOf.get(ticket.parentId) ?? [];
       list.push(ticket);
       childrenOf.set(ticket.parentId, list);
@@ -123,7 +123,7 @@ export class PlacementService {
     const destinationTicket = parentId === null ? undefined : snapshot.tickets.find((ticket) => ticket.id === parentId);
     const looseTickets = (childrenOf.get(parentId) ?? [])
       .filter((child) => (childrenOf.get(child.id) ?? []).length === 0 && !(deps.excludeIds ?? []).includes(child.id))
-      .map(({ id, number, title, description }) => ({ id, number, title, description }));
+      .map(({ id, number, local, title, description }) => ({ id, number, local, title, description }));
     return proposeGroup({
       draft,
       outcome,
@@ -167,7 +167,7 @@ export class PlacementService {
     let triageOut: TriageNumbers | undefined;
     try {
       // A consulta da árvore não tem ORDER BY: a triagem lê os tickets por número, para o resultado não variar entre execuções.
-      const ordered = [...snapshot.tickets].sort((a, b) => a.number - b.number);
+      const ordered = [...snapshot.tickets].sort(compareTicketNumbers);
       const byId = new Map(ordered.map((ticket) => [ticket.id, ticket]));
       const shortlist = triageRelated(
         draft,

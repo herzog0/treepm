@@ -153,7 +153,7 @@ describe("the question in place of the destination", () => {
   });
 
   it("takes Criar away while the question is open, leaving only a short phrase, and shows no group proposal", async () => {
-    const withProposal = { ...question(null, ["t1", "t4"]), groupProposal: { title: "Grupo", description: "", tickets: [{ id: "t5", number: 5, title: "Solto" }] } };
+    const withProposal = { ...question(null, ["t1", "t4"]), groupProposal: { title: "Grupo", description: "", tickets: [{ id: "t5", number: 5, local: false, title: "Solto" }] } };
     const client = clientWith([withProposal]);
     setup(client);
     await search();

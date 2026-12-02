@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import type { Prisma, TenantClient } from "@treepm/db";
-import { canImportTickets, decideLinearOverwrite, decideLinearStatusOverwrite, parseDueDate, planLinearParentsConverging } from "@treepm/domain";
+import { canImportTickets, decideLinearOverwrite, decideLinearStatusOverwrite, parseDueDate, planLinearParentsConverging, formatTicketKey } from "@treepm/domain";
 import type { TicketStatus } from "@treepm/domain";
 import type { LinearParentMove } from "@treepm/domain";
 import type { LinearHistoryAuthor, LinearHistoryChange, LinearHistoryResolver } from "@treepm/domain";
@@ -473,7 +473,7 @@ type RefRow = {
   externalCreatedAt: Date | null;
   creatorPersonId: string | null;
 };
-type TicketNow = { id: string; number: number; title: string; description: string; status: string; priority: number; dueDate: string | null; parentId: string | null; ideaStage: string | null; assigneeIds: string[] };
+type TicketNow = { id: string; number: number; local: boolean; title: string; description: string; status: string; priority: number; dueDate: string | null; parentId: string | null; ideaStage: string | null; assigneeIds: string[] };
 /**
  * O que chega do Linear para uma origem que já existe, com os dois lados já MAPEADOS do mesmo jeito (o retrato de origem guarda o
  * texto cru; mapeá-lo com a regra de hoje evita ler uma mudança da regra de mapeamento como "mudou no Linear").
@@ -1635,8 +1635,11 @@ export class LinearImportService {
       ...freshRefs.filter((row) => createdIds.has(row.ticketId)).map((row) => ({ ticketId: row.ticketId, node: freshNode.get(row.externalId) as LinearIssueNode })),
     ].filter((item) => item.node.labelIds !== undefined);
     if (labelTargets.length > 0) {
-      const numbers = new Map((await tx.ticket.findMany({ where: { id: { in: labelTargets.map((item) => item.ticketId) } }, select: { id: true, number: true } })).map((row) => [row.id, row.number] as const));
-      const targets = labelTargets.flatMap((item) => (numbers.has(item.ticketId) ? [{ ...item, number: numbers.get(item.ticketId) as number }] : []));
+      const numbers = new Map((await tx.ticket.findMany({ where: { id: { in: labelTargets.map((item) => item.ticketId) } }, select: { id: true, number: true, local: true } })).map((row) => [row.id, row] as const));
+      const targets = labelTargets.flatMap((item) => {
+        const row = numbers.get(item.ticketId);
+        return row === undefined ? [] : [{ ...item, number: row.number, local: row.local }];
+      });
       const overwrittenLabels = await syncIssueLabels(tx, this.labels, principal, project, run.id, targets, counts, run.overwrite);
       counts.overwritten += await this.markOverwritten(tx, project.orgId, run.id, overwrittenLabels);
     }
@@ -1674,12 +1677,14 @@ export class LinearImportService {
     // Os pais com a subida (a situação deles sai dos filhos, ADR 0068), pela ordem única das travas, num comando só, antes da linha
     // do projeto (reserva de números, ADR 0046).
     await this.tickets.lockTicketSet(tx, project, { ancestorsOf: parents });
-    const first = await this.tickets.allocateNumbers(tx, project, items.length);
+    // A importação do produto segue a série da origem (ADR 0074, fora do recorte): não liga a série local.
+    const { first } = await this.tickets.allocateNumbers(tx, project, items.length, "origin");
     const generated = await tx.$queryRaw<{ id: string }[]>`select app_uuid_v7() as id from generate_series(1, ${items.length}::int)`;
     const rows: TicketRow[] = items.map((item, index) => ({
       id: generated[index]?.id as string,
       projectId: project.id,
       number: first + index,
+      local: false,
       parentId: item.parentId,
       title: item.title,
       description: item.description,
@@ -1798,13 +1803,13 @@ export class LinearImportService {
     /** ADR 0066: com a opção, as issues que têm lugar no Linear (pai ou projeto já importados NESTE projeto) voltam a ser avaliadas na hierarquia. */
     const overwrittenIds: string[] = [];
     /** ADR 0066: a descrição sobrescrita refaz as menções do ticket pelo caminho da edição (a menção do texto daqui não sobra). */
-    const mentionsToSync: { id: string; number: number; description: string }[] = [];
+    const mentionsToSync: { id: string; number: number; local: boolean; description: string }[] = [];
     for (const { ref, incoming } of todo) {
       const row = rows.get(ref.ticketId);
       if (!row) continue;
       const applied = (ref.appliedSnapshot ?? {}) as Record<string, unknown>;
       const source = (ref.sourceSnapshot ?? {}) as Record<string, unknown>;
-      const key = `${project.key}-${row.number}`;
+      const key = formatTicketKey(project.key, row);
       const data: { title?: string; description?: string; priority?: number; dueDate?: Date | null } = {};
       const changes: Record<string, { from: unknown; to: unknown }> = {};
       const appliedPatch: Record<string, unknown> = {};
@@ -1855,7 +1860,7 @@ export class LinearImportService {
           if (overwrite(incoming.description, row.description, late.apply)) {
             data.description = incoming.description;
             if (late.action === "fill") filledFields += 1;
-            mentionsToSync.push({ id: row.id, number: row.number, description: incoming.description });
+            mentionsToSync.push({ id: row.id, number: row.number, local: row.local, description: incoming.description });
           }
           appliedPatch["description"] = incoming.description;
           unhold("description");
@@ -2056,8 +2061,8 @@ export class LinearImportService {
 
   /** Os tickets, com os responsáveis, como a decisão por campo os lê (depois da trava de linha). */
   private async readTickets(tx: TenantClient, ids: readonly string[]): Promise<Map<string, TicketNow>> {
-    const rows = await tx.ticket.findMany({ where: { id: { in: [...ids] } }, select: { id: true, number: true, title: true, description: true, status: true, priority: true, dueDate: true, parentId: true, ideaStage: true, assignees: { select: { personId: true } } } });
-    return new Map(rows.map((row) => [row.id, { id: row.id, number: row.number, title: row.title, description: row.description, status: row.status, priority: row.priority, dueDate: dueDateText(row.dueDate), parentId: row.parentId, ideaStage: row.ideaStage, assigneeIds: row.assignees.map((a) => a.personId).sort() }]));
+    const rows = await tx.ticket.findMany({ where: { id: { in: [...ids] } }, select: { id: true, number: true, local: true, title: true, description: true, status: true, priority: true, dueDate: true, parentId: true, ideaStage: true, assignees: { select: { personId: true } } } });
+    return new Map(rows.map((row) => [row.id, { id: row.id, number: row.number, local: row.local, title: row.title, description: row.description, status: row.status, priority: row.priority, dueDate: dueDateText(row.dueDate), parentId: row.parentId, ideaStage: row.ideaStage, assigneeIds: row.assignees.map((a) => a.personId).sort() }]));
   }
 
   // ---- fase statuses ----
@@ -2124,7 +2129,7 @@ export class LinearImportService {
       // `previousSource: desired`: se o Linear mudou a situação nesta rodada quem sabe é a marca da fase `issues` (o retrato de origem já avançou).
       const statusInput = { desired, previousSource: desired, current, applied: appliedStatus, insideIdea: trying ? await insideIdea() : false, derived, hasOpenDeliveries };
       const decision = run.overwrite ? decideLinearStatusOverwrite(statusInput) : { ...decideLinearStatus(statusInput), overwritten: false };
-      const key = `${project.key}-${row.number}`;
+      const key = formatTicketKey(project.key, row);
       let updated = false;
       const appliedPatch: Record<string, unknown> = {};
       if (decision.outcome === "apply") {
@@ -2237,7 +2242,7 @@ export class LinearImportService {
     let currentParent = new Map<string, string | null>();
     if (wanted.length > 0) {
       // A floresta inteira do projeto: a profundidade e o ciclo contam a partir da raiz de verdade, não do destino.
-      const rows = await tx.$queryRaw<{ id: string; parent_id: string | null; status: string; number: number }[]>`select id, parent_id, status, number from tickets where org_id = ${orgId} and project_id = ${project.id}::uuid`;
+      const rows = await tx.$queryRaw<{ id: string; parent_id: string | null; status: string; number: number; local: boolean }[]>`select id, parent_id, status, number, local from tickets where org_id = ${orgId} and project_id = ${project.id}::uuid`;
       // O que alguém arrumou à mão fica (ADR 0060, seção 5): só desce o ticket criado NESTA rodada, ou cujo pai atual ainda é o que a
       // importação deu a ele (`applied_snapshot.parentId`). Ticket movido no TreePM fica onde está e conta em `keptMoved`.
       currentParent = new Map(rows.map((row) => [row.id, row.parent_id]));
@@ -2314,7 +2319,7 @@ export class LinearImportService {
         const intoIdea = await this.parentsInIdeas(tx, project, [...new Set(moves.map((move) => move.parentId))]);
         for (const move of moves) {
           if (stayed.has(move.id) || !existed.has(move.id) || fromParent.get(move.id) === move.parentId) continue;
-          await this.recordParentMove(tx, principal, project, run, info.get(move.id)?.number ?? 0, move.id, fromParent.get(move.id) ?? null, move.parentId);
+          await this.recordParentMove(tx, principal, project, run, info.get(move.id) ?? { number: 0, local: false }, move.id, fromParent.get(move.id) ?? null, move.parentId);
           // Entrando numa ideia o marcador da IA acaba junto, com a subárvore (como em `updateTicket`).
           if (intoIdea.has(move.parentId)) await this.agentWork.clearSubtree(tx, principal, project, move.id, "idea");
         }
@@ -2334,11 +2339,11 @@ export class LinearImportService {
       // Já travados com os movidos, quando há movidos; senão, aqui, pela mesma ordem única.
       await this.tickets.lockTicketSet(tx, project, { ids: toRoot, ancestorsOf: toRoot.map((id) => currentParent.get(id) ?? null) });
       await tx.$executeRaw`update tickets set parent_id = null, updated_at = now() where org_id = ${orgId} and id = any(${toRoot}::uuid[])`;
-      const numbers = new Map((await tx.ticket.findMany({ where: { id: { in: toRoot } }, select: { id: true, number: true } })).map((row) => [row.id, row.number] as const));
+      const numbers = new Map((await tx.ticket.findMany({ where: { id: { in: toRoot } }, select: { id: true, number: true, local: true } })).map((row) => [row.id, row] as const));
       counts.overwritten += await this.markOverwritten(tx, orgId, run.id, toRoot.filter((id) => overwriting.has(id)));
       for (const id of toRoot) {
         touchedByMoves.add(id);
-        if (existed.has(id)) await this.recordParentMove(tx, principal, project, run, numbers.get(id) ?? 0, id, fromParent.get(id) ?? null, null);
+        if (existed.has(id)) await this.recordParentMove(tx, principal, project, run, numbers.get(id) ?? { number: 0, local: false }, id, fromParent.get(id) ?? null, null);
       }
       counts.parentsLinked += toRoot.length;
       await touchProjectVersion(tx, project.id);
@@ -2370,12 +2375,12 @@ export class LinearImportService {
   }
 
   /** O evento automático de uma mudança de pai de ticket que já existia (o mesmo `ticket.updated` de uma edição), sem notificar ninguém. */
-  private async recordParentMove(tx: TenantClient, principal: Principal, project: ProjectRow, run: RunRow, number: number, ticketId: string, from: string | null, to: string | null): Promise<void> {
+  private async recordParentMove(tx: TenantClient, principal: Principal, project: ProjectRow, run: RunRow, ticket: { number: number; local: boolean }, ticketId: string, from: string | null, to: string | null): Promise<void> {
     await this.activity.record(tx, principal, {
       kind: "ticket.updated",
       subjectType: "ticket",
       subjectId: ticketId,
-      payload: { key: `${project.key}-${number}`, fields: ["parentId"], parentId: { from, to }, automatic: true, source: "linear_reimport", runId: run.id },
+      payload: { key: formatTicketKey(project.key, ticket), fields: ["parentId"], parentId: { from, to }, automatic: true, source: "linear_reimport", runId: run.id },
     });
   }
 
@@ -2515,7 +2520,7 @@ export class LinearImportService {
    */
   private async recordCommentEvents(tx: TenantClient, principal: Principal, project: ProjectRow, run: RunRow, createdPerTicket: ReadonlyMap<string, number>): Promise<void> {
     if (createdPerTicket.size === 0) return;
-    const tickets = await tx.ticket.findMany({ where: { id: { in: [...createdPerTicket.keys()] } }, select: { id: true, number: true } });
+    const tickets = await tx.ticket.findMany({ where: { id: { in: [...createdPerTicket.keys()] } }, select: { id: true, number: true, local: true } });
     await this.activity.recordMany(
       tx,
       principal,
@@ -2523,7 +2528,7 @@ export class LinearImportService {
         kind: "ticket.comments_imported_from_linear",
         subjectType: "ticket",
         subjectId: ticket.id,
-        payload: { key: `${project.key}-${ticket.number}`, count: createdPerTicket.get(ticket.id) as number, automatic: true, source: "linear_sync", runId: run.id },
+        payload: { key: formatTicketKey(project.key, ticket), count: createdPerTicket.get(ticket.id) as number, automatic: true, source: "linear_sync", runId: run.id },
       })),
     );
   }
@@ -2728,7 +2733,7 @@ export class LinearImportService {
   /** O evento automático "N relações trazidas do Linear", um por ticket por página (como o dos comentários); a linha do tempo soma os da rodada. */
   private async recordRelationEvents(tx: TenantClient, principal: Principal, project: ProjectRow, run: RunRow, perTicket: ReadonlyMap<string, number>): Promise<void> {
     if (perTicket.size === 0) return;
-    const tickets = await tx.ticket.findMany({ where: { id: { in: [...perTicket.keys()] } }, select: { id: true, number: true } });
+    const tickets = await tx.ticket.findMany({ where: { id: { in: [...perTicket.keys()] } }, select: { id: true, number: true, local: true } });
     await this.activity.recordMany(
       tx,
       principal,
@@ -2736,7 +2741,7 @@ export class LinearImportService {
         kind: "ticket.relations_imported_from_linear",
         subjectType: "ticket",
         subjectId: ticket.id,
-        payload: { key: `${project.key}-${ticket.number}`, count: perTicket.get(ticket.id) as number, automatic: true, source: "linear_sync", runId: run.id },
+        payload: { key: formatTicketKey(project.key, ticket), count: perTicket.get(ticket.id) as number, automatic: true, source: "linear_sync", runId: run.id },
       })),
     );
   }
@@ -2872,7 +2877,7 @@ export class LinearImportService {
   /** O evento automático "N registros do histórico trazidos do Linear", um por ticket por página (como o dos comentários); a linha do tempo soma os da rodada. */
   private async recordHistoryEvents(tx: TenantClient, principal: Principal, project: ProjectRow, run: RunRow, perTicket: ReadonlyMap<string, number>): Promise<void> {
     if (perTicket.size === 0) return;
-    const tickets = await tx.ticket.findMany({ where: { id: { in: [...perTicket.keys()] } }, select: { id: true, number: true } });
+    const tickets = await tx.ticket.findMany({ where: { id: { in: [...perTicket.keys()] } }, select: { id: true, number: true, local: true } });
     await this.activity.recordMany(
       tx,
       principal,
@@ -2880,7 +2885,7 @@ export class LinearImportService {
         kind: "ticket.history_imported_from_linear",
         subjectType: "ticket",
         subjectId: ticket.id,
-        payload: { key: `${project.key}-${ticket.number}`, count: perTicket.get(ticket.id) as number, automatic: true, source: "linear_sync", runId: run.id },
+        payload: { key: formatTicketKey(project.key, ticket), count: perTicket.get(ticket.id) as number, automatic: true, source: "linear_sync", runId: run.id },
       })),
     );
   }
@@ -2893,14 +2898,18 @@ export class LinearImportService {
    * tamanho do projeto. Devolve o cursor do próximo passo, ou `null` ao terminar.
    */
   private async linkMentions(tx: TenantClient, project: ProjectRow, run: RunRow): Promise<string | null> {
-    const after = run.cursor === null ? 0 : Number(run.cursor);
-    const batch = await tx.$queryRaw<{ id: string; number: number }[]>`
-      select t.id, t.number from tickets t join ticket_external_refs r on r.org_id = t.org_id and r.ticket_id = t.id
-       where t.org_id = ${project.orgId} and t.project_id = ${project.id}::uuid and t.number > ${Number.isFinite(after) ? after : 0}::int
-       order by t.number limit ${batchOf(run, MENTIONS_BATCH)}`;
+    // O cursor é a posição `série:número` (ADR 0074): a série da origem vem antes da local, e `L3` é o número da local. Cursor antigo (só o número) vale na série da origem.
+    const [cursorSeries, cursorNumber] = run.cursor?.includes(":") ? run.cursor.split(":") : ["0", run.cursor ?? "0"];
+    const after = Number(cursorNumber);
+    const afterLocal = cursorSeries === "1";
+    const batch = await tx.$queryRaw<{ id: string; number: number; local: boolean }[]>`
+      select t.id, t.number, t.local from tickets t join ticket_external_refs r on r.org_id = t.org_id and r.ticket_id = t.id
+       where t.org_id = ${project.orgId} and t.project_id = ${project.id}::uuid
+         and (t.local::int, t.number) > (${afterLocal ? 1 : 0}::int, ${Number.isFinite(after) ? after : 0}::int)
+       order by t.local, t.number limit ${batchOf(run, MENTIONS_BATCH)}`;
     if (batch.length === 0) return null;
     await this.tickets.backfillMentionsTo(tx, project, batch);
     await touchProjectVersion(tx, project.id);
-    return batch.length < batchOf(run, MENTIONS_BATCH) ? null : String((batch[batch.length - 1] as { number: number }).number);
+    return batch.length < batchOf(run, MENTIONS_BATCH) ? null : (({ local, number }) => `${local ? 1 : 0}:${number}`)(batch[batch.length - 1] as { number: number; local: boolean });
   }
 }

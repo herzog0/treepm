@@ -44,7 +44,7 @@ export const LABEL_COUNT_KEYS = [
 ] as const;
 export type LabelCounts = Record<(typeof LABEL_COUNT_KEYS)[number], number>;
 
-export type LabelSyncItem = { ticketId: string; number: number; node: LinearIssueNode };
+export type LabelSyncItem = { ticketId: string; number: number; local: boolean; node: LinearIssueNode };
 
 type LabelRow = { id: string; name: string; color: string; name_key: string };
 type OriginRow = { id: string; externalId: string; labelId: string | null; appliedName: string; appliedColor: string };
@@ -115,7 +115,7 @@ export async function syncIssueLabels(tx: TenantClient, labels: LabelsService, p
       tx,
       principal,
       project,
-      { id: item.ticketId, number: item.number },
+      { id: item.ticketId, number: item.number, local: item.local },
       { add: decision.add.map((labelId) => ({ labelId })), remove: decision.remove },
       { event: { automatic: true, source: "linear_reimport", runId }, markRemovedHere: false },
     );

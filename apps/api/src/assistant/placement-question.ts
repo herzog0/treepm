@@ -5,7 +5,7 @@
 import type { Doubt, DoubtKind } from "./placement-doubt.js";
 import type { PlacementChoice } from "./related-placement.js";
 
-export type QuestionNode = { id: string; parentId: string | null; number: number; title: string };
+export type QuestionNode = { id: string; parentId: string | null; number: number; local: boolean; title: string };
 export type QuestionPath = { id: string; title: string }[];
 export type QuestionOption = { id: string; title: string; path: QuestionPath; probability: number | null };
 export type PlacementQuestion = {

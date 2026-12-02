@@ -73,6 +73,7 @@ export function ExplodedTree({ tickets, focus, selectedId, onSelect, onClearSele
       status: ticket.status,
       ideaStage: ticket.idea?.root === true ? ticket.idea.stage : null,
       number: ticket.number,
+      local: ticket.local,
       priority: ticket.priority ?? 0,
       // A marca de adiantável (ADR 0073): o servidor só dá `early` a quem tem a marca e espera aberta; a árvore refaz o lugar com ela.
       earlyStart: ticket.place === "early",

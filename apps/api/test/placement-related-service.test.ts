@@ -8,7 +8,7 @@ import type { SemanticSearch } from "../src/assistant/semantic-triage.js";
 // ADR 0052, item 2: se a requisição ao Jev não couber, cortam-se os candidatos de menor pontuação.
 const service = new PlacementService();
 const draft = { title: "Webhook de saída", description: "Avisar outro sistema", partTitles: [] as string[] };
-const ticket = (n: number, title: string) => ({ id: `t${n}`, parentId: null, number: n, title, description: "", status: "todo" });
+const ticket = (n: number, title: string) => ({ id: `t${n}`, parentId: null, number: n, local: false, title, description: "", status: "todo" });
 const snapshotOf = (tickets: ReturnType<typeof ticket>[]): PlacementSnapshot => ({ projectId: "p", tickets, notes: new Map() });
 
 describe("findRelated", () => {

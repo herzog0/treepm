@@ -1,25 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable, UnprocessableEntityException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import {
-  CHAT_ASSISTANT_PER_PERSON_PER_MINUTE,
-  CHAT_MAX_MENTIONS,
-  CHAT_THREAD_PER_PERSON_PER_MINUTE,
-  CONVERSATION_MAX_PARTICIPANTS,
-  assistantSpeaksIn,
-  canOpenThreadBelow,
-  chatTitleOf,
-  creationTitleOf,
-  hasForbiddenChatChars,
-  mentionsOpenThread,
-  newThreadParticipants,
-  participantCountAfter,
-  withoutPersonLinks,
-  withoutPersonLinksDeep,
-  shownTree,
-  trimChatHistory,
-} from "@treepm/domain";
+import { CHAT_ASSISTANT_PER_PERSON_PER_MINUTE, CHAT_MAX_MENTIONS, CHAT_THREAD_PER_PERSON_PER_MINUTE, CONVERSATION_MAX_PARTICIPANTS, assistantSpeaksIn, canOpenThreadBelow, chatTitleOf, creationTitleOf, hasForbiddenChatChars, mentionsOpenThread, newThreadParticipants, participantCountAfter, withoutPersonLinks, withoutPersonLinksDeep, shownTree, trimChatHistory, formatTicketKey, compareTicketNumbers } from "@treepm/domain";
 import type { Actor, ConversationNode } from "@treepm/domain";
+import type { TicketNumber } from "@treepm/domain";
 import { ACCESS_TOKEN_CLOCK } from "../access-tokens/clock.js";
 import type { AccessTokenClock } from "../access-tokens/clock.js";
 import { RateLimiter } from "../access-tokens/rate-limiter.js";
@@ -180,13 +164,13 @@ export class ConversationService {
   private async ticketRefs(tx: TenantClient, ids: readonly string[]): Promise<Map<string, TicketRef>> {
     const wanted = [...new Set(ids)];
     if (wanted.length === 0) return new Map();
-    const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; title: string; status: string; key: string; archived: boolean; blocked: boolean }[]>`
-      select t.id, t.project_id, t.number, t.title, t.status, p.key, (p.archived_at is not null) as archived,
+    const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; local: boolean; title: string; status: string; key: string; archived: boolean; blocked: boolean }[]>`
+      select t.id, t.project_id, t.number, t.local, t.title, t.status, p.key, (p.archived_at is not null) as archived,
              -- Bloqueado (ADR 0068, seção 5): aberto com impedimento marcado, a mesma regra de isBlocked e de readSummaryRows. Só o fato: o motivo não é lido.
              (t.impediment_reason is not null and t.status not in ('done', 'cancelled')) as blocked
       from tickets t join projects p on p.org_id = t.org_id and p.id = t.project_id
       where t.id = any(${wanted}::uuid[])`;
-    return new Map(rows.map((r) => [r.id, { id: r.id, key: `${r.key}-${r.number}`, title: r.title, projectId: r.project_id, archived: r.archived, status: r.status, blocked: r.blocked }]));
+    return new Map(rows.map((r) => [r.id, { id: r.id, key: formatTicketKey(r.key, r), title: r.title, projectId: r.project_id, archived: r.archived, status: r.status, blocked: r.blocked }]));
   }
 
   /** Os participantes de cada conversa pedida, na ordem em que entraram. Só se chama com conversas que a pessoa lê. */
@@ -1334,37 +1318,37 @@ export class ConversationService {
    * de trabalho nem qualquer dado de pessoa; nenhum id sai daqui.
    */
   private async context(tx: TenantClient, { project, ticket }: Visible): Promise<ChatTicketContext> {
-    const key = (number: number) => `${project.key}-${number}`;
-    const ref = (t: { number: number; title: string; status: string }): ChatTicketRef => ({ key: key(t.number), title: t.title, status: t.status });
+    const key = (t: TicketNumber) => formatTicketKey(project.key, t);
+    const ref = (t: TicketNumber & { title: string; status: string }): ChatTicketRef => ({ key: key(t), title: t.title, status: t.status });
     const scope = scopeOf(project);
     const [priorities, ancestors, children, dependsOn, blocks, relatedFrom, relatedTo] = await Promise.all([
       readEffectivePriorities(tx, scope, [ticket.id]),
-      tx.$queryRaw<{ number: number; title: string }[]>`
+      tx.$queryRaw<{ number: number; local: boolean; title: string }[]>`
         with recursive up as (
-          select t.org_id, t.project_id, t.id, t.parent_id, t.number, t.title, 0 as depth
+          select t.org_id, t.project_id, t.id, t.parent_id, t.number, t.local, t.title, 0 as depth
           from tickets t where t.org_id = ${scope.orgId} and t.project_id = ${scope.projectId}::uuid and t.id = ${ticket.id}::uuid
           union all
-          select p.org_id, p.project_id, p.id, p.parent_id, p.number, p.title, up.depth + 1
+          select p.org_id, p.project_id, p.id, p.parent_id, p.number, p.local, p.title, up.depth + 1
           from tickets p join up on p.org_id = up.org_id and p.project_id = up.project_id and p.id = up.parent_id
           where up.depth < ${MAX_TREE_DEPTH}::int
         )
-        select number, title from up where depth > 0 order by depth asc limit ${CHAT_CONTEXT_MAX_PATH}::int`,
-      tx.ticket.findMany({ where: { parentId: ticket.id, projectId: project.id }, orderBy: { number: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { number: true, title: true, status: true } }),
-      tx.ticketRelation.findMany({ where: { kind: "depends_on", fromTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, title: true, status: true } } } }),
-      tx.ticketRelation.findMany({ where: { kind: "depends_on", toTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, title: true, status: true } } } }),
+        select number, local, title from up where depth > 0 order by depth asc limit ${CHAT_CONTEXT_MAX_PATH}::int`,
+      tx.ticket.findMany({ where: { parentId: ticket.id, projectId: project.id }, orderBy: [{ local: "asc" }, { number: "asc" }], take: CHAT_CONTEXT_MAX_RELATED, select: { number: true, local: true, title: true, status: true } }),
+      tx.ticketRelation.findMany({ where: { kind: "depends_on", fromTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, local: true, title: true, status: true } } } }),
+      tx.ticketRelation.findMany({ where: { kind: "depends_on", toTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, local: true, title: true, status: true } } } }),
       // `related` é uma linha por par, com o menor id em `from`: o ticket pode estar de qualquer lado.
-      tx.ticketRelation.findMany({ where: { kind: "related", fromTicketId: ticket.id }, orderBy: { to: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, title: true, status: true } } } }),
-      tx.ticketRelation.findMany({ where: { kind: "related", toTicketId: ticket.id }, orderBy: { from: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, title: true, status: true } } } }),
+      tx.ticketRelation.findMany({ where: { kind: "related", fromTicketId: ticket.id }, orderBy: { to: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, local: true, title: true, status: true } } } }),
+      tx.ticketRelation.findMany({ where: { kind: "related", toTicketId: ticket.id }, orderBy: { from: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, local: true, title: true, status: true } } } }),
     ]);
-    const related = [...relatedFrom.map((r) => r.to), ...relatedTo.map((r) => r.from)].sort((a, b) => a.number - b.number).slice(0, CHAT_CONTEXT_MAX_RELATED);
+    const related = [...relatedFrom.map((r) => r.to), ...relatedTo.map((r) => r.from)].sort(compareTicketNumbers).slice(0, CHAT_CONTEXT_MAX_RELATED);
     return {
-      key: key(ticket.number),
+      key: key(ticket),
       title: ticket.title,
       description: ticket.description,
       status: ticket.status,
       priority: priorities.get(ticket.id) ?? 0,
       // Do topo até o pai: a consulta devolve do pai para cima.
-      path: [...ancestors].reverse().map((a) => ({ key: key(a.number), title: a.title })),
+      path: [...ancestors].reverse().map((a) => ({ key: key(a), title: a.title })),
       children: children.map(ref),
       dependsOn: dependsOn.map((r) => ref(r.to)),
       blocks: blocks.map((r) => ref(r.from)),

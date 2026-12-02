@@ -3,11 +3,11 @@ import { buildQuestion, commonAncestor, forkOf } from "../src/assistant/placemen
 import type { QuestionNode } from "../src/assistant/placement-question.js";
 
 const nodes: QuestionNode[] = [
-  { id: "A", parentId: null, number: 1, title: "A" },
-  { id: "A1", parentId: "A", number: 2, title: "A1" },
-  { id: "A1a", parentId: "A1", number: 3, title: "A1a" },
-  { id: "B", parentId: null, number: 4, title: "B" },
-  { id: "B1", parentId: "B", number: 5, title: "B1" },
+  { id: "A", parentId: null, number: 1, local: false, title: "A" },
+  { id: "A1", parentId: "A", number: 2, local: false, title: "A1" },
+  { id: "A1a", parentId: "A1", number: 3, local: false, title: "A1a" },
+  { id: "B", parentId: null, number: 4, local: false, title: "B" },
+  { id: "B1", parentId: "B", number: 5, local: false, title: "B1" },
 ];
 const byId = new Map(nodes.map((n) => [n.id, n]));
 

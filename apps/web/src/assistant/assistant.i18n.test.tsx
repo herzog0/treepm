@@ -237,7 +237,7 @@ describe.each(["en", "es-MX"] as const)("assistant panel in %s", (language) => {
 
   it("translates the proposal of a new parent ticket; its title, description and tickets come as they arrived", async () => {
     await setTestLanguage(language);
-    const proposal = { title: "Redefinição de senha", description: "Fluxos de senha esquecida.", tickets: [{ id: "t3", number: 3, title: "Senha esquecida" }, { id: "t5", number: 5, title: "Reset por SMS" }] };
+    const proposal = { title: "Redefinição de senha", description: "Fluxos de senha esquecida.", tickets: [{ id: "t3", number: 3, local: false, title: "Senha esquecida" }, { id: "t5", number: 5, local: false, title: "Reset por SMS" }] };
     setup(resumed(makePlacement({ destination: target("t2"), groupProposal: proposal })));
     await find(text.find);
     const path = await screen.findByRole("region", { name: text.path });

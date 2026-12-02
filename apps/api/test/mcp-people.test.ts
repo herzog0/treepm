@@ -156,6 +156,7 @@ describe("garantia central: sem o alcance efetivo, nenhuma resposta tem nome, id
     mark_impediment: [{ key: "PRIV-3", reason: "Falta a chave" }],
     clear_impediment: [{ key: "PRIV-3" }],
     mark_early_start: [{ key: "PRIV-3", reason: "Pode começar contra um contrato simulado" }],
+    make_ticket_local: [{ key: "PRIV-2" }],
     clear_early_start: [{ key: "PRIV-3" }],
     // Ferramentas do alcance: pedidas sem ele, a resposta é "não existe" e nada mais.
     list_people: [{}],

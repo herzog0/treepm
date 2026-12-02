@@ -249,7 +249,7 @@ describe("reconcileMentions com gravações simultâneas", () => {
     const source = await insertRaw(3, "PRIV-1 e PRIV-2");
     // Outra transação gravou a ligação 3→1 entre a leitura das existentes e a criação das que faltam: simulada por fora.
     await h.pool.query("insert into ticket_relations (org_id, project_id, from_ticket_id, to_ticket_id, kind) values ('org_A',$1,$2,$3,'mentions')", [priv(), source, target1]);
-    const counts = await inTenant((tx) => service.reconcileMentions(tx, project, [{ id: source, number: 3, description: "PRIV-1 e PRIV-2" }]));
+    const counts = await inTenant((tx) => service.reconcileMentions(tx, project, [{ id: source, number: 3, local: false, description: "PRIV-1 e PRIV-2" }]));
     expect(counts).toEqual({ created: 1, removed: 0 });
     expect(await pairs()).toEqual(["3>1", "3>2"]);
   });
@@ -263,7 +263,7 @@ describe("reconcileMentions com gravações simultâneas", () => {
       await h.pool.query("update projects set next_ticket_number = 1 where id = $1", [priv()]);
       await insertRaw(1, "");
       const source = await insertRaw(2, "PRIV-1");
-      const run = () => inTenant((tx) => service.reconcileMentions(tx, project, [{ id: source, number: 2, description: "PRIV-1" }]));
+      const run = () => inTenant((tx) => service.reconcileMentions(tx, project, [{ id: source, number: 2, local: false, description: "PRIV-1" }]));
       const results = await Promise.allSettled([run(), run()]);
       expect(results.map((result) => result.status), `rodada ${round}`).toEqual(["fulfilled", "fulfilled"]);
       expect(await pairs()).toEqual(["2>1"]);

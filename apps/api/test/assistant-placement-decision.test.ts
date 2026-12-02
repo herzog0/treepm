@@ -30,8 +30,8 @@ describe("a decisão da procura guardada", () => {
     expect(row.levels).toHaveLength(4);
     expect(row.levels[0]).toMatchObject({ level: 1, parentId: null, parentNumber: null, result: "descended", belongs: 0.95 });
     expect(row.levels[0].candidates).toEqual([
-      { ticketId: tree.auth, number: 1, probability: 0.9 },
-      { ticketId: tree.billing, number: 5, probability: 0.1 },
+      { ticketId: tree.auth, number: 1, local: false, probability: 0.9 },
+      { ticketId: tree.billing, number: 5, local: false, probability: 0.1 },
     ]);
     expect(row.levels.find((l: { parentId: string }) => l.parentId === tree.auth)).toMatchObject({ level: 2, parentNumber: 1, result: "descended" });
   });
@@ -62,7 +62,7 @@ describe("a decisão da procura guardada", () => {
     const res = await decisionOf(id);
     expect(res.status).toBe(200);
     expect(res.body.decision.chosenPath).toEqual([tree.auth, tree.sso]);
-    expect(res.body.decision.levels[0].candidates[0]).toEqual({ ticketId: tree.auth, number: 1, probability: 0.9 });
+    expect(res.body.decision.levels[0].candidates[0]).toEqual({ ticketId: tree.auth, number: 1, local: false, probability: 0.9 });
     expect((await decisionOf(id, "outsider")).status).toBe(404);
     expect((await decisionOf(id, "contributor", "org_B")).status).toBe(404);
   });

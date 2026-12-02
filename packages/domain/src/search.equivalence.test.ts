@@ -47,6 +47,7 @@ function tickets(count: number, seed: number): SearchableTicket[] {
   return Array.from({ length: count }, (_, at) => ({
     key: `${random() < 0.5 ? "TREEPM" : "Alfa"}-${at + 1}`,
     number: at + 1,
+    local: false,
     title: Array.from({ length: Math.floor(random() * 5) }, pick).join(" "),
     descriptionExcerpt: random() < 0.2 ? "" : Array.from({ length: Math.floor(random() * 8) }, pick).join(" "),
   }));

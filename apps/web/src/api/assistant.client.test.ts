@@ -115,7 +115,7 @@ describe("ticket conversation calls", () => {
     expect(result.ok && result.data.scope).toBeNull();
   });
   it("reads the group proposal and the reason it was skipped", async () => {
-    const proposal = { title: "Redefinição de senha", description: "Fluxos de senha.", tickets: [{ id: ID, number: 3, title: "Senha esquecida" }] };
+    const proposal = { title: "Redefinição de senha", description: "Fluxos de senha.", tickets: [{ id: ID, number: 3, local: false, title: "Senha esquecida" }] };
     const { client } = setup({ ...outcome, groupProposal: proposal, groupProposalSkipped: null });
     const result = await client.findPlacement(ID);
     expect(result.ok && result.data.groupProposal).toEqual(proposal);

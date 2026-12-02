@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { LABELS_PER_PROJECT, LABELS_PER_TICKET, cleanLabelName, defaultLabelColor, labelNameKey } from "@treepm/domain";
+import { LABELS_PER_PROJECT, LABELS_PER_TICKET, cleanLabelName, defaultLabelColor, labelNameKey, formatTicketKey } from "@treepm/domain";
 import type { Actor, LabelColor } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
@@ -218,7 +218,7 @@ export class LabelsService {
    * 409), e depois `applyTicketLabels`. Devolve as etiquetas do ticket depois da mudança.
    */
   async changeTicketLabels(tx: TenantClient, principal: Principal, ticketId: string, change: { add: readonly LabelRef[]; remove: readonly string[] }): Promise<TicketLabelsChange> {
-    const ticket = await tx.ticket.findFirst({ where: { id: ticketId }, select: { id: true, number: true, projectId: true } });
+    const ticket = await tx.ticket.findFirst({ where: { id: ticketId }, select: { id: true, number: true, local: true, projectId: true } });
     if (!ticket) throw new NotFoundException("Ticket não encontrado.");
     const project = await tx.project.findFirst({ where: { id: ticket.projectId } });
     if (!project || !this.authorization.canView(principal.actor, project)) throw new NotFoundException("Ticket não encontrado.");
@@ -240,7 +240,7 @@ export class LabelsService {
     tx: TenantClient,
     principal: Principal,
     project: ProjectRow,
-    ticket: { id: string; number: number },
+    ticket: { id: string; number: number; local: boolean },
     change: { add: readonly LabelRef[]; remove: readonly string[] },
     options: ApplyTicketLabelsOptions = {},
   ): Promise<TicketLabelsChange> {
@@ -326,7 +326,7 @@ export class LabelsService {
       kind: "ticket.labels_changed",
       subjectType: "ticket",
       subjectId: ticket.id,
-      payload: { key: `${project.key}-${ticket.number}`, ...result, ...((options.event ?? {}) as Record<string, string | number | boolean | null>) },
+      payload: { key: formatTicketKey(project.key, ticket), ...result, ...((options.event ?? {}) as Record<string, string | number | boolean | null>) },
     });
     return { ...result, labels: await ticketLabelsOf(tx, ticket.id) };
   }

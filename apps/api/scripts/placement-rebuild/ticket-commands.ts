@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { compareTicketNumbers } from "@treepm/domain";
 import type { ApiClient, ApiResponse } from "./client.js";
 
 /**
@@ -6,8 +7,24 @@ import type { ApiClient, ApiResponse } from "./client.js";
  * chamam IA e nunca imprimem descrição de ticket nem dados de pessoas.
  */
 export type TicketContext = { client: ApiClient; project: string; log: (line: string) => void };
-export type TicketCreateInput = { title: string; descriptionFile?: string; parent?: number; status?: string; idea?: boolean };
-export type TicketUpdateInput = { number: number; status?: string; title?: string; descriptionFile?: string; parent?: number; root?: boolean; ideaStage?: "new" | "refining" | "ready"; priority?: number; ideaAccept?: boolean; ideaDiscard?: boolean; ideaMake?: boolean; dependsOn?: number; noDependsOn?: number; dependsOnDeliver?: number; impediment?: string; noImpediment?: boolean };
+/**
+ * Como a ferramenta nomeia um ticket (ADR 0074): o número da série da origem (`12`), `L3` para a série local, ou a chave inteira
+ * (`ABC-12`, `ABC-L3`). O número puro é número; as outras formas são texto, em maiúsculas.
+ */
+export type TicketRef = number | string;
+export function parseTicketRef(text: string): TicketRef | null {
+  const match = /^(?:([A-Z][A-Z0-9]*)-)?(L?)([1-9]\d{0,9})$/i.exec(text.trim());
+  if (match === null || Number(match[3]) > 2_147_483_647) return null;
+  if (match[1] !== undefined) return `${match[1].toUpperCase()}-${match[2]?.toUpperCase() ?? ""}${match[3]}`;
+  return match[2] === "" ? Number(match[3]) : `L${match[3]}`;
+}
+/** A referência de um ticket da lista, no mesmo formato de {@link parseTicketRef}. */
+export const refOfRow = (row: Pick<Row, "number" | "local">): TicketRef => (row.local ? `L${row.number}` : row.number);
+const sameTicket = (row: Row, ref: TicketRef): boolean =>
+  typeof ref === "number" ? row.number === ref && !row.local : ref.includes("-") ? row.key.toUpperCase() === ref : refOfRow(row) === ref;
+const labelOf = (ref: TicketRef): string => (typeof ref === "number" ? String(ref) : ref);
+export type TicketCreateInput = { title: string; descriptionFile?: string; parent?: TicketRef; status?: string; idea?: boolean };
+export type TicketUpdateInput = { number: TicketRef; status?: string; title?: string; descriptionFile?: string; parent?: TicketRef; root?: boolean; ideaStage?: "new" | "refining" | "ready"; priority?: number; ideaAccept?: boolean; ideaDiscard?: boolean; ideaMake?: boolean; dependsOn?: TicketRef; noDependsOn?: TicketRef; dependsOnDeliver?: TicketRef; impediment?: string; noImpediment?: boolean };
 
 /** Erro esperado de um comando de ticket: a mensagem é o que o terminal mostra, sem rastro de pilha. */
 export class TicketCommandError extends Error {
@@ -17,6 +34,8 @@ export class TicketCommandError extends Error {
 export type Row = {
   id: string;
   number: number;
+  /** Série local (ADR 0074); ausente é a série da origem. */
+  local?: boolean;
   key: string;
   parentId: string | null;
   title: string;
@@ -52,11 +71,11 @@ function readText(path: string): string {
 }
 
 /** Resolve o número de um ticket no projeto; mensagem com a chave quando não existe. */
-export async function resolveNumber(ctx: TicketContext, rows: readonly Row[], number: number): Promise<Row> {
-  const found = rows.find((row) => row.number === number);
+export async function resolveNumber(ctx: TicketContext, rows: readonly Row[], ref: TicketRef): Promise<Row> {
+  const found = rows.find((row) => sameTicket(row, ref));
   if (found) return found;
   const project = await call<{ key: string }>("ler projeto", ctx, "GET", `/projects/${ctx.project}`);
-  throw new TicketCommandError(`${project.key}-${number} não existe neste projeto.`);
+  throw new TicketCommandError(`${typeof ref === "string" && ref.includes("-") ? ref : `${project.key}-${labelOf(ref)}`} não existe neste projeto.`);
 }
 
 /** Tickets que estavam concluídos antes e deixaram de estar depois: o que a API reabriu. */
@@ -73,7 +92,7 @@ function reportReopened(ctx: TicketContext, rows: readonly Row[]): void {
 /** Pré-ordem: o pai antes dos filhos; irmãos pelo número. */
 function preOrder(rows: readonly Row[]): { row: Row; depth: number }[] {
   const byParent = new Map<string | null, Row[]>();
-  for (const row of [...rows].sort((a, b) => a.number - b.number)) {
+  for (const row of [...rows].sort((a, b) => compareTicketNumbers({ number: a.number, local: a.local ?? false }, { number: b.number, local: b.local ?? false }))) {
     const list = byParent.get(row.parentId) ?? [];
     list.push(row);
     byParent.set(row.parentId, list);
@@ -93,14 +112,16 @@ export async function ticketListCommand(ctx: TicketContext, json: boolean): Prom
   const rows = await listRows(ctx);
   const ordered = preOrder(rows);
   if (json) {
-    const numberById = new Map(rows.map((row) => [row.id, row.number]));
+    const byId = new Map(rows.map((row) => [row.id, row]));
     ctx.log(
       JSON.stringify(
         ordered.map(({ row }) => ({
           key: row.key,
           number: row.number,
+          local: row.local ?? false,
           id: row.id,
-          parentNumber: row.parentId === null ? null : (numberById.get(row.parentId) ?? null),
+          parentNumber: row.parentId === null ? null : (byId.get(row.parentId)?.number ?? null),
+          parentKey: row.parentId === null ? null : (byId.get(row.parentId)?.key ?? null),
           status: row.status,
           title: row.title,
           progress: row.progress,
@@ -219,7 +240,7 @@ const NEED_TEXT = { start: "para começar", deliver: "para entregar" } as const;
  * para entregar (`deliver`); `need` nulo remove. Idempotente: o estado atual vem do detalhe e repetir só avisa que já estava assim; o
  * outro tipo troca o tipo da dependência que existe. Ciclo e dependência de si mesmo saem com o código da API.
  */
-async function dependencyCommand(ctx: TicketContext, rows: readonly Row[], ticket: Row, otherNumber: number, need: "start" | "deliver" | null): Promise<void> {
+async function dependencyCommand(ctx: TicketContext, rows: readonly Row[], ticket: Row, otherNumber: TicketRef, need: "start" | "deliver" | null): Promise<void> {
   const other = await resolveNumber(ctx, rows, otherNumber);
   const current = await call<Detail>("ler ticket", ctx, "GET", `/tickets/${ticket.id}`);
   const existing = current.dependsOn.find((link) => link.id === other.id);
@@ -240,7 +261,7 @@ async function dependencyCommand(ctx: TicketContext, rows: readonly Row[], ticke
  * `ticket-show --number N`: o detalhe do ticket em JSON (título, situação, pai, caminho dos ancestrais, descrição, de quem
  * depende, quem depende dele e onde é mencionado). É a única saída que traz a descrição inteira, porque foi pedida.
  */
-export async function ticketShowCommand(ctx: TicketContext, number: number): Promise<void> {
+export async function ticketShowCommand(ctx: TicketContext, number: TicketRef): Promise<void> {
   const all = await listRows(ctx);
   const ticket = await resolveNumber(ctx, all, number);
   const detail = await call<Detail>("ler ticket", ctx, "GET", `/tickets/${ticket.id}`);
@@ -250,13 +271,14 @@ export async function ticketShowCommand(ctx: TicketContext, number: number): Pro
     ancestors.unshift(cursor);
   }
   const parent = ancestors.at(-1);
-  const brief = (row: Row) => ({ key: row.key, number: row.number, title: row.title });
+  const brief = (row: Row) => ({ key: row.key, number: row.number, local: row.local ?? false, title: row.title });
   const link = (item: DependencyLink) => ({ key: item.key, title: item.title, status: item.status });
   const dependency = (item: DependencyLink) => ({ ...link(item), need: item.need });
   ctx.log(
     JSON.stringify({
       key: detail.key,
       number: detail.number,
+      local: detail.local ?? false,
       title: detail.title,
       status: detail.status,
       parent: parent ? brief(parent) : null,

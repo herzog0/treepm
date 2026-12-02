@@ -62,7 +62,7 @@ const linkSchema = z
     de: z.union([z.literal("pai"), z.number().int().min(0).max(MAX_DRAFT_CHILDREN - 1)]),
     /** O título da parte de origem quando `de` é um índice: a API só liga se o título ainda casa com o do rascunho (ADR 0052, revisão 1). */
     deTitle: z.string().max(200).optional(),
-    dependeDe: z.string().regex(/^[A-Z][A-Z0-9]{1,9}-\d{1,10}$/),
+    dependeDe: z.string().regex(/^[A-Z][A-Z0-9]{1,9}-L?\d{1,10}$/),
   })
   .strict()
   .refine((link) => link.de === "pai" || (link.deTitle !== undefined && link.deTitle.trim() !== ""), { message: "Ligação de parte leva o título da parte.", path: ["deTitle"] });
@@ -174,7 +174,7 @@ export const placementOutcomeSchema = z.object({
     .object({
       title: z.string(),
       description: z.string(),
-      tickets: z.array(z.object({ id: z.string(), number: z.number(), title: z.string() })).min(1),
+      tickets: z.array(z.object({ id: z.string(), number: z.number(), local: z.boolean(), title: z.string() })).min(1),
     })
     .nullable(),
   /** Tickets relacionados ao pedido (ADR 0052), do mais provável ao menos; sem as probabilidades. Vazio sem relacionado. */

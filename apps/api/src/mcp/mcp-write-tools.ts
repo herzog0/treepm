@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { HttpException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
 import { z } from "zod";
-import { DUE_DATE_MAX, DUE_DATE_MIN, LABELS_PER_TICKET, cleanLabelName, isValidDueDate, labelNameKey } from "@treepm/domain";
+import { DUE_DATE_MAX, DUE_DATE_MIN, LABELS_PER_TICKET, cleanLabelName, isValidDueDate, labelNameKey, formatTicketKey } from "@treepm/domain";
 import type { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
 import { commentBodySchema } from "../tickets/ticket-comments.schema.js";
@@ -17,16 +17,17 @@ import { WRITE_LIMIT_PER_PERSON_PER_MINUTE } from "./mcp-limits.js";
 import { labelOut, looseLabelKey } from "./mcp-text.js";
 import { ToolInputError } from "./mcp-tools.js";
 import type { ProjectTools, RunInTenant, ToolContext } from "./mcp-tools.js";
+import type { TicketNumber } from "@treepm/domain";
 
 /**
  * As ferramentas de escrita do servidor MCP (ADR 0043; ADR 0062, fatia 1: editar, mover e relações). Só existem para token de alcance `write` com a chave de escrita da
  * organização ligada. NÃO reescrevem regra: chamam os serviços de ticket, comentário e marcador, com o `Principal` da pessoa do
  * token marcado com a origem (`via: mcp`) e o id do REGISTRO do token. Tudo em inglês, como as de leitura.
  */
-export const WRITE_TOOL_NAMES = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment", "mark_early_start", "clear_early_start", "set_ticket_assignees", "start_linear_sync", "continue_linear_sync", "update_project", "archive_project", "unarchive_project", "delete_project"] as const;
+export const WRITE_TOOL_NAMES = ["update_ticket_status", "add_comment", "set_agent_work", "set_ticket_priority", "create_ticket", "update_ticket", "move_ticket", "add_dependency", "remove_dependency", "mark_impediment", "clear_impediment", "mark_early_start", "clear_early_start", "make_ticket_local", "set_ticket_assignees", "start_linear_sync", "continue_linear_sync", "update_project", "archive_project", "unarchive_project", "delete_project"] as const;
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number];
 
-const keyField = z.string().trim().max(32, "Ticket key is too long.").regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]{1,9}$/, "Ticket key must look like PROJ-123.");
+const keyField = z.string().trim().max(32, "Ticket key is too long.").regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[Ll]?[0-9]{1,9}$/, "Ticket key must look like PROJ-123 (or PROJ-L3 for a local ticket).");
 
 export const updateStatusInput = z.strictObject({
   key: keyField.describe("Ticket key of this project, for example PROJ-47."),
@@ -57,12 +58,15 @@ const labelNamesField = z
   .max(LABELS_PER_TICKET, `At most ${LABELS_PER_TICKET} labels per list.`);
 const ADD_LABELS = "Optional names of labels to put on the ticket. A name that matches a label of this project (ignoring case, or as list_labels and the ticket reads show it) puts that label; a new name creates the label.";
 const REMOVE_LABELS = "Optional names of labels to take off the ticket (as list_labels and the ticket reads show them; case is ignored). A name that is no label of this project makes the whole call fail and nothing changes; a label the ticket does not have is ignored.";
+export const makeTicketLocalInput = z.strictObject({ key: keyField.describe("Key of the ticket to move to the local series, for example PROJ-47.") });
 export const createTicketInput = z.strictObject({
   title: ticketTitleSchema.describe("Ticket title, 1 to 200 characters."),
   description: ticketDescriptionSchema.optional().describe("Optional description. Plain text or markdown; a key like PROJ-12 in it becomes a mention of that ticket."),
   parent: keyField.optional().describe("Optional key of the ticket this one is part of. Omit to create a top-level ticket."),
   priority: ticketPrioritySchema.optional().describe("Optional own priority, -999 to 999 (default 0)."),
   idea: z.boolean().optional().describe("true to register the ticket as an idea (not accepted work yet) instead of ordinary work."),
+  local: z.boolean().optional().describe("true to create a local ticket (key PROJ-L3): a ticket made here that is not an item of the origin tool. It turns on the local series of the project if it is off. In a project that already uses the local series, a ticket created without `number` is local anyway. Not together with `number`."),
+  number: z.number().int().min(1).max(999999999).optional().describe("The number the ticket has in the origin tool (key PROJ-<number>), 1 to 999999999. Only in a project that already uses the local series (error number_requires_local_series otherwise); a number already in use is refused (number_in_use). Gaps are fine. Not together with `local`."),
   dueDate: dueDateField.nullable().optional().describe("Optional due date: a calendar day YYYY-MM-DD (no time, no time zone), from 2000-01-01 to 2100-12-31. Omit or null for none."),
   addLabels: labelNamesField.optional().describe(ADD_LABELS),
   requestId: requestIdField.optional().describe("Optional. If you repeat the call with the same requestId and the same title within 10 minutes (for example after a timeout), you get the ticket already created and no second one is created."),
@@ -166,6 +170,11 @@ export const WRITE_TOOL_DEFINITIONS = {
     description: `Change the title, the description, the due date, the labels or any of them of one ticket (at least one). The description replaces the old one; a key like PROJ-12 in it becomes a mention of that ticket, and a mention of a person is refused. The due date is a calendar day YYYY-MM-DD with no time and no time zone; null removes it. Setting a due date notifies nobody and does not change the order of the work queue. It does not change the status, priority, parent or assignees (other tools do). ${LABELS_NOTE} Repeating the same call changes nothing the second time. Returns the ticket as get_ticket does. The change shows in the ticket history as made through MCP. ${NOTE}`,
     inputSchema: updateTicketInput,
   },
+  make_ticket_local: {
+    title: "Move a ticket to the local series",
+    description: `Give one ticket the next local number (key PROJ-L3) and free its old number, which the origin tool may reuse. Use it for a ticket that was created here but took a number of the origin series. The ticket keeps its id, parent, children, dependencies, labels, comments and history; the old key is rewritten to the new one in the descriptions of this project and in the keys stored in the history (comments and chat messages are not rewritten). It turns on the local series of the project. Errors: ticket_already_local (it is already local) and ticket_has_origin (it is linked to an item of the origin tool by the product import). There is no way back.`,
+    inputSchema: makeTicketLocalInput,
+  },
   move_ticket: {
     title: "Move a ticket in the tree",
     description: `Change the parent of one ticket: another ticket of this project, or null for the top level. It follows the rules of the screen: no cycle (not under itself or a descendant), the status of the old and the new parent is computed again from their child tickets, and a ticket that is in progress, in review or done cannot go into an idea. It cannot move a ticket to another project. A parent that is not in this project is refused. Repeating the same call changes nothing the second time. Returns the ticket as get_ticket does. ${NOTE}`,
@@ -216,7 +225,7 @@ export const PEOPLE_WRITE_TOOL_DEFINITIONS = {
 function requestDigest(input: z.infer<typeof createTicketInput>, parentId: string | null): string {
   // O prazo entra no resumo só quando foi pedido: o resumo de uma criação sem prazo continua o mesmo de antes (ADR 0064).
   // As etiquetas também (ADR 0065): só quando foram pedidas, como o prazo.
-  const normalized = JSON.stringify([input.title, input.description ?? "", parentId, input.idea === true, input.priority ?? 0, ...(input.dueDate ? [input.dueDate] : []), ...(input.addLabels?.length ? [{ labels: input.addLabels }] : [])]);
+  const normalized = JSON.stringify([input.title, input.description ?? "", parentId, input.idea === true, input.priority ?? 0, ...(input.dueDate ? [input.dueDate] : []), ...(input.addLabels?.length ? [{ labels: input.addLabels }] : []), ...(input.local ? [{ local: true }] : []), ...(input.number !== undefined ? [{ number: input.number }] : [])]);
   return createHash("sha256").update(normalized).digest("hex");
 }
 
@@ -254,6 +263,10 @@ const CONFLICTS: Record<string, string> = {
   label_limit_ticket: `A ticket can have at most ${LABELS_PER_TICKET} labels. Remove one first. Nothing was changed.`,
   label_limit_project: "This project already has the most labels it can have (200). Delete one on the TreePM screen first. Nothing was changed.",
   label_name_taken: "A label with that name already exists in this project.",
+  number_in_use: "number_in_use: that number is already used by a ticket of this project. Pick another number.",
+  number_requires_local_series: "number_requires_local_series: this project does not use the local series yet, so it has no origin numbers to choose. Create a ticket with `local: true` first.",
+  ticket_already_local: "ticket_already_local: this ticket is already in the local series.",
+  ticket_has_origin: "ticket_has_origin: this ticket is linked to an item of the origin tool by the product import, so it cannot become local.",
 };
 
 /** A recusa de um serviço (exceção do Nest, em português) como frase curta em inglês; nada de detalhe interno. */
@@ -301,12 +314,12 @@ export class WriteTools {
    * própria transação e marca a origem. Sem a marca de "conferido", não escreve. A chave passa pelo MESMO analisador estrito das
    * leituras (`ProjectTools.ticketNumber`), e `fn` recebe o número canônico: a resposta é montada dentro desta transação.
    */
-  private async write<T>(key: string, fn: (tx: TenantClient, principal: Principal, ticketId: string, number: number) => Promise<T>): Promise<T> {
-    const number = this.reader.ticketNumber(key);
+  private async write<T>(key: string, fn: (tx: TenantClient, principal: Principal, ticketId: string, ref: TicketNumber) => Promise<T>): Promise<T> {
+    const ref = this.reader.ticketNumber(key);
     return this.writeAs(async (tx, principal) => {
-      const ticket = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number }, select: { id: true } });
-      if (!ticket) throw new ToolInputError(`Ticket ${this.context.project.key}-${number} does not exist in this project.`);
-      return fn(tx, principal, ticket.id, number);
+      const ticket = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number: ref.number, local: ref.local }, select: { id: true } });
+      if (!ticket) throw new ToolInputError(`Ticket ${formatTicketKey(this.context.project.key, ref)} does not exist in this project.`);
+      return fn(tx, principal, ticket.id, ref);
     });
   }
 
@@ -407,8 +420,8 @@ export class WriteTools {
     const move = () => this.write(input.key, async (tx, principal, id, number) => {
       let parentId: string | null = null;
       if (parentNumber !== null) {
-        const parent = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number: parentNumber }, select: { id: true } });
-        if (!parent) throw new ToolInputError(`Ticket ${this.context.project.key}-${parentNumber} does not exist in this project.`);
+        const parent = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number: parentNumber.number, local: parentNumber.local }, select: { id: true } });
+        if (!parent) throw new ToolInputError(`Ticket ${formatTicketKey(this.context.project.key, parentNumber)} does not exist in this project.`);
         parentId = parent.id;
       }
       await this.services.tickets.updateTicket(tx, principal, id, { parentId });
@@ -435,6 +448,14 @@ export class WriteTools {
     return this.write(input.key, async (tx, principal, id, number) => {
       await this.services.tickets.clearImpediment(tx, principal, id);
       return this.reader.ticketIn(tx, principal, number);
+    });
+  }
+
+  /** Passa o ticket para a série local (ADR 0074, item 5): nova chave, chave antiga reescrita, evento no histórico; tudo nesta transação. */
+  async makeTicketLocal(input: z.infer<typeof makeTicketLocalInput>) {
+    return this.write(input.key, async (tx, principal, id) => {
+      const made = await this.services.tickets.makeLocal(tx, principal, id);
+      return this.reader.ticketIn(tx, principal, made);
     });
   }
 
@@ -468,14 +489,15 @@ export class WriteTools {
   private async dependency(input: z.infer<typeof dependencyInput>, apply: (tx: TenantClient, principal: Principal, id: string, otherId: string) => Promise<unknown>) {
     const otherNumber = this.reader.ticketNumber(input.dependsOn);
     return this.write(input.key, async (tx, principal, id, number) => {
-      const other = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number: otherNumber }, select: { id: true } });
-      if (!other) throw new ToolInputError(`Ticket ${this.context.project.key}-${otherNumber} does not exist in this project.`);
+      const other = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number: otherNumber.number, local: otherNumber.local }, select: { id: true } });
+      if (!other) throw new ToolInputError(`Ticket ${formatTicketKey(this.context.project.key, otherNumber)} does not exist in this project.`);
       await apply(tx, principal, id, other.id);
       return this.reader.ticketIn(tx, principal, number);
     });
   }
 
   async createTicket(input: z.infer<typeof createTicketInput>): Promise<z.infer<typeof createTicketOutput>> {
+    if (input.local === true && input.number !== undefined) throw new ToolInputError("`local` and `number` cannot be used together.");
     const parentNumber = input.parent === undefined ? undefined : this.reader.ticketNumber(input.parent);
     // Recusa barata antes da fila: sem a verificação fresca nada é escrito, então nem vale esperar uma vaga.
     if (!this.context.fresh) throw new ToolInputError("This change could not be verified. Try again.");
@@ -483,22 +505,22 @@ export class WriteTools {
       const labels = input.addLabels?.length ? await this.labelChange(tx, input.addLabels, []) : null;
       let parentId: string | null = null;
       if (parentNumber !== undefined) {
-        const parent = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number: parentNumber }, select: { id: true } });
-        if (!parent) throw new ToolInputError(`Ticket ${this.context.project.key}-${parentNumber} does not exist in this project.`);
+        const parent = await tx.ticket.findFirst({ where: { projectId: this.context.project.id, number: parentNumber.number, local: parentNumber.local }, select: { id: true } });
+        if (!parent) throw new ToolInputError(`Ticket ${formatTicketKey(this.context.project.key, parentNumber)} does not exist in this project.`);
         parentId = parent.id;
       }
       const { created, repeated } = await this.services.tickets.createChecked(
         tx,
         principal,
         this.context.project.id,
-        { title: input.title, description: input.description, parentId, idea: input.idea, dueDate: input.dueDate },
+        { title: input.title, description: input.description, parentId, idea: input.idea, dueDate: input.dueDate, local: input.local, number: input.number },
         {},
         input.requestId === undefined ? undefined : { id: input.requestId, digest: requestDigest(input, parentId) },
       );
       if (!repeated && input.priority !== undefined && input.priority !== 0) await this.services.tickets.updateTicket(tx, principal, created.id, { priority: input.priority });
       // Etiquetas pelo mesmo serviço da tela (um evento `ticket.labels_changed`); a repetição já as tem.
       if (!repeated && labels) await this.services.labels.changeTicketLabels(tx, principal, created.id, labels);
-      const ticket = await this.reader.summaryIn(tx, principal, created.number);
+      const ticket = await this.reader.summaryIn(tx, principal, created);
       return { key: ticket.key, ticket };
     });
     // Com pai, a criação muda a estrutura (ADR 0045, adendo 1): espera na fila em memória antes de abrir a transação, como na rota HTTP
@@ -527,13 +549,13 @@ export class WriteTools {
   async addComment(input: z.infer<typeof addCommentInput>): Promise<z.infer<typeof addCommentOutput>> {
     return this.write(input.key, async (tx, principal, id, number) => {
       const entry = await this.services.comments.add(tx, principal, id, input.body, undefined, input.requestId);
-      return { key: `${this.context.project.key}-${number}`, commentId: entry.id };
+      return { key: formatTicketKey(this.context.project.key, number), commentId: entry.id };
     });
   }
 
   async setAgentWork(input: z.infer<typeof setAgentWorkInput>): Promise<z.infer<typeof setAgentWorkOutput>> {
     return this.write(input.key, async (tx, principal, id, number) => ({
-      key: `${this.context.project.key}-${number}`,
+      key: formatTicketKey(this.context.project.key, number),
       agentWork: await this.services.agentWork.set(tx, principal, id, { working: input.working, minutes: input.minutes, note: input.note }),
     }));
   }

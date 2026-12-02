@@ -87,6 +87,7 @@ function orderProject(tickets: readonly TicketSummary[]): { ordered: TicketSumma
     status: ticket.status,
     ideaStage: ticket.idea?.root === true ? ticket.idea.stage : null,
     number: ticket.number,
+    local: ticket.local,
     priority: ticket.priority ?? 0,
     ticket,
   }));

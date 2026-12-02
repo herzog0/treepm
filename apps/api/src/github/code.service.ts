@@ -1,6 +1,6 @@
 import { ConflictException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { ticketNumbersIn } from "@treepm/domain";
+import { compareTicketNumbers, formatTicketKey, ticketRefsIn } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
 import { parseOutput } from "../common/zod.js";
@@ -190,11 +190,11 @@ export class CodeService {
     if (locked.length === 0) return null;
 
     const now = new Date();
-    const tickets = new Map<number, string>();
+    const tickets = new Map<string, string>();
     if (branches.changed || pulls.changed) {
-      for (const ticket of await tx.ticket.findMany({ where: { orgId, projectId }, select: { id: true, number: true } })) tickets.set(ticket.number, ticket.id);
+      for (const ticket of await tx.ticket.findMany({ where: { orgId, projectId }, select: { id: true, number: true, local: true } })) tickets.set(`${ticket.local}:${ticket.number}`, ticket.id);
     }
-    const idsFor = (...texts: string[]) => [...new Set(texts.flatMap((text) => ticketNumbersIn(text, project.key)))].sort((a, b) => a - b).flatMap((number) => tickets.get(number) ?? []);
+    const idsFor = (...texts: string[]) => [...new Set(texts.flatMap((text) => ticketRefsIn(text, project.key).map((ref) => `${ref.local}:${ref.number}`)))].flatMap((key) => tickets.get(key) ?? []);
 
     if (branches.changed) {
       const desired: Desired[] = [];
@@ -286,8 +286,8 @@ export class CodeService {
     const project = await tx.project.findFirst({ where: { orgId, id: ticket.projectId } });
     if (!project || !this.authorization.canView(principal.actor, project)) throw new NotFoundException("Ticket não encontrado.");
 
-    const family = new Map<string, { id: string; number: number; title: string }>([[ticket.id, ticket]]);
-    const all = await tx.ticket.findMany({ where: { orgId, projectId: project.id }, select: { id: true, parentId: true, number: true, title: true } });
+    const family = new Map<string, { id: string; number: number; local: boolean; title: string }>([[ticket.id, ticket]]);
+    const all = await tx.ticket.findMany({ where: { orgId, projectId: project.id }, select: { id: true, parentId: true, number: true, local: true, title: true } });
     const children = new Map<string, typeof all>();
     for (const row of all) if (row.parentId) children.set(row.parentId, [...(children.get(row.parentId) ?? []), row]);
     const queue = [ticket.id];
@@ -308,15 +308,15 @@ export class CodeService {
     ]);
 
     const rank = (kind: string, state: string) => (kind === "pull_request" && state === "open" ? 0 : kind === "branch" ? 1 : state === "merged" ? 2 : 3);
-    const numberOf = (id: string) => family.get(id)?.number ?? 0;
+    const numberOf = (id: string) => family.get(id) ?? { number: 0, local: false };
     rows.sort((a, b) => {
       const byRank = rank(a.kind, a.state) - rank(b.kind, b.state);
       if (byRank !== 0) return byRank;
       if (a.kind === "branch") {
-        return a.ref.localeCompare(b.ref) || a.repository.fullName.localeCompare(b.repository.fullName) || numberOf(a.ticketId) - numberOf(b.ticketId);
+        return a.ref.localeCompare(b.ref) || a.repository.fullName.localeCompare(b.repository.fullName) || compareTicketNumbers(numberOf(a.ticketId), numberOf(b.ticketId));
       }
       const byDate = (b.providerUpdatedAt?.getTime() ?? 0) - (a.providerUpdatedAt?.getTime() ?? 0);
-      return byDate || (b.number ?? 0) - (a.number ?? 0) || a.repository.fullName.localeCompare(b.repository.fullName) || numberOf(a.ticketId) - numberOf(b.ticketId);
+      return byDate || (b.number ?? 0) - (a.number ?? 0) || a.repository.fullName.localeCompare(b.repository.fullName) || compareTicketNumbers(numberOf(a.ticketId), numberOf(b.ticketId));
     });
 
     const byRepository = new Map<string, StoredPage[]>();
@@ -329,7 +329,7 @@ export class CodeService {
         return {
           id: row.id,
           kind: row.kind,
-          ticket: { id: row.ticketId, key: `${project.key}-${owner?.number ?? 0}`, title: owner?.title ?? "" },
+          ticket: { id: row.ticketId, key: formatTicketKey(project.key, owner ?? { number: 0, local: false }), title: owner?.title ?? "" },
           repository: { fullName: row.repository.fullName, htmlUrl: row.repository.htmlUrl },
           ref: row.ref,
           number: row.number,

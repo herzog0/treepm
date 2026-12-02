@@ -1,6 +1,6 @@
 import { NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { isOverdue, safeLinearKey, safeLinearUrl } from "@treepm/domain";
+import { isOverdue, safeLinearKey, safeLinearUrl, formatTicketKey } from "@treepm/domain";
 import type { TicketStatus } from "@treepm/domain";
 import { z } from "zod";
 import type { Principal } from "../access/principal.js";
@@ -12,6 +12,7 @@ import { ideaStageSchema, ticketStatusSchema } from "../tickets/tickets.schema.j
 import { labelOut } from "./mcp-text.js";
 import { PERSON_NAME_SELECT, mcpPersonRef } from "./person-name.js";
 import type { PersonNameSource } from "./person-name.js";
+import type { TicketNumber } from "@treepm/domain";
 
 /**
  * As quatro ferramentas do servidor MCP (ADR 0038), só de leitura, sobre a camada de consulta (ADR 0037). Tudo o que o
@@ -27,12 +28,12 @@ export class ToolInputError extends Error {}
 
 const STATUSES = "todo, in_progress, in_review, done, cancelled";
 
-const KEY_SHAPE = /^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$/;
+const KEY_SHAPE = /^([A-Z][A-Z0-9]{1,9})-(L?)([1-9][0-9]{0,8})$/;
 const keyField = z
   .string()
   .trim()
   .max(32, "Ticket key is too long.")
-  .regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]{1,9}$/, "Ticket key must look like PROJ-123.");
+  .regex(/^[A-Za-z][A-Za-z0-9]{1,9}-L?[0-9]{1,9}$/i, "Ticket key must look like PROJ-123 (or PROJ-L3 for a local ticket).");
 
 export const searchTicketsInput = z.strictObject({
   query: z.string().trim().min(1, "Query must not be empty.").max(200, "Query is too long (200 characters at most).").describe("Text to look for in ticket titles, descriptions and keys."),
@@ -320,14 +321,14 @@ export class ProjectTools {
   }
 
   async getTicket(input: z.infer<typeof getTicketInput>): Promise<TicketOutput> {
-    const number = this.ticketNumber(input.key);
-    return this.run(this.context.principal, (tx) => this.ticketIn(tx, this.context.principal, number));
+    const ref = this.ticketNumber(input.key);
+    return this.run(this.context.principal, (tx) => this.ticketIn(tx, this.context.principal, ref));
   }
 
   /** O ticket como `get_ticket` o devolve, lido na transação que já está aberta (a escrita responde com isto, sem uma segunda transação). */
-  async ticketIn(tx: TenantClient, principal: Principal, number: number): Promise<TicketOutput> {
-    const found = await this.query.ticket(tx, principal, this.context.project.id, number).catch((error: unknown) => {
-      if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${this.projectKey}-${number} does not exist in this project.`);
+  async ticketIn(tx: TenantClient, principal: Principal, ref: TicketNumber): Promise<TicketOutput> {
+    const found = await this.query.ticket(tx, principal, this.context.project.id, ref).catch((error: unknown) => {
+      if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${formatTicketKey(this.projectKey, ref)} does not exist in this project.`);
       throw error;
     });
     const ticket = await this.reduceTicket(tx, found);
@@ -335,8 +336,8 @@ export class ProjectTools {
   }
 
   /** O resumo de um ticket (como nas listas), lido na transação já aberta: a escrita responde com isto. */
-  async summaryIn(tx: TenantClient, principal: Principal, number: number): Promise<Summary> {
-    const found = await this.query.ticket(tx, principal, this.context.project.id, number);
+  async summaryIn(tx: TenantClient, principal: Principal, ref: TicketNumber): Promise<Summary> {
+    const found = await this.query.ticket(tx, principal, this.context.project.id, ref);
     return this.summary(found, await this.parentKeys(tx, [found, ...found.path]));
   }
 
@@ -353,10 +354,10 @@ export class ProjectTools {
             ...(input.limit === undefined ? {} : { limit: input.limit }),
           })
           .catch((error: unknown) => {
-            if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${this.projectKey}-${under ?? 0} does not exist in this project.`);
+            if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${under ? formatTicketKey(this.projectKey, under) : this.projectKey} does not exist in this project.`);
             throw error;
           }),
-      async (tx, list: QueryTicketPage) => ({ ...(await this.page(tx, list)), after: list.after === null ? null : `${this.projectKey}-${list.after}` }),
+      async (tx, list: QueryTicketPage) => ({ ...(await this.page(tx, list)), after: list.after === null ? null : formatTicketKey(this.projectKey, list.after) }),
     );
     const before = page.tickets.length;
     const result = fit(page, (value) => [value]);
@@ -371,7 +372,7 @@ export class ProjectTools {
         this.query
           .workQueue(tx, principal, this.context.project.id, { ...(under === undefined ? {} : { under }), ...(input.limit === undefined ? {} : { limit: input.limit }) })
           .catch((error: unknown) => {
-            if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${this.projectKey}-${under ?? 0} does not exist in this project.`);
+            if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${under ? formatTicketKey(this.projectKey, under) : this.projectKey} does not exist in this project.`);
             throw error;
           }),
       async (tx, value) => {
@@ -409,11 +410,11 @@ export class ProjectTools {
   }
 
   /** `PROJ-12` → 12, só se for deste projeto. O único analisador de chave, da leitura e da escrita (estrito: sem zeros à esquerda). */
-  ticketNumber(key: string): number {
+  ticketNumber(key: string): TicketNumber {
     const match = KEY_SHAPE.exec(key.trim().toUpperCase());
-    if (!match) throw new ToolInputError("Ticket key must look like PROJ-123.");
+    if (!match) throw new ToolInputError("Ticket key must look like PROJ-123 (or PROJ-L3 for a local ticket).");
     if (match[1] !== this.projectKey) throw new ToolInputError(`This server only serves project ${this.projectKey}; use keys like ${this.projectKey}-123.`);
-    return Number(match[2]);
+    return { number: Number(match[3]), local: match[2] === "L" };
   }
 
   private async page(tx: TenantClient, list: QueryTicketList | QueryTicketPage): Promise<Page> {
@@ -498,8 +499,8 @@ export class ProjectTools {
     const byId = new Map(summaries.map((entry) => [entry.id, entry.key]));
     const missing = [...new Set(summaries.map((entry) => entry.parentId).filter((id): id is string => id !== null && !byId.has(id)))];
     if (missing.length > 0) {
-      for (const row of await tx.ticket.findMany({ where: { projectId: this.context.project.id, id: { in: missing } }, select: { id: true, number: true } })) {
-        byId.set(row.id, `${this.projectKey}-${row.number}`);
+      for (const row of await tx.ticket.findMany({ where: { projectId: this.context.project.id, id: { in: missing } }, select: { id: true, number: true, local: true } })) {
+        byId.set(row.id, formatTicketKey(this.projectKey, row));
       }
     }
     return byId;
@@ -518,7 +519,7 @@ export class ProjectTools {
       excerpt: entry.descriptionExcerpt,
       status: entry.status,
       parent: entry.parentId === null ? null : (keys.get(entry.parentId) ?? null),
-      idea: entry.idea === null ? null : entry.idea.kind === "root" ? { kind: "root", stage: entry.idea.stage } : { kind: "inside", root: `${this.projectKey}-${entry.idea.rootNumber}` },
+      idea: entry.idea === null ? null : entry.idea.kind === "root" ? { kind: "root", stage: entry.idea.stage } : { kind: "inside", root: formatTicketKey(this.projectKey, { number: entry.idea.rootNumber, local: entry.idea.rootLocal }) },
       agentWork: entry.agentWork,
       priority: entry.priority,
       effective_priority: entry.effectivePriority,

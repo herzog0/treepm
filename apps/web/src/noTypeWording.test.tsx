@@ -104,7 +104,7 @@ describe("no screen says 'agrupador' (ADR 0034)", () => {
   });
 
   it("assistant panel with a new parent proposal, an uncertain result, an early stop, an out-of-scope warning and 'Escolher no mapa'", async () => {
-    const proposal = { title: "Redefinição de senha", description: "Fluxos de senha.", tickets: [{ id: "t3", number: 3, title: "Senha" }, { id: "t4", number: 4, title: "Solto" }] };
+    const proposal = { title: "Redefinição de senha", description: "Fluxos de senha.", tickets: [{ id: "t3", number: 3, local: false, title: "Senha" }, { id: "t4", number: 4, local: false, title: "Solto" }] };
     const outcome: PlacementOutcome = makePlacement({
       destination: { parentId: "t1", path: [{ id: "t1", title: "Acesso" }] },
       alternatives: [{ parentId: "t4", path: [{ id: "t4", title: "Solto" }] }],

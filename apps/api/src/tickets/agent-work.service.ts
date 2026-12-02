@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { agentWorkEnd, agentWorkIsValid, agentWorkNoteOf, agentWorkRefusal, agentWorkWindow } from "@treepm/domain";
+import { agentWorkEnd, agentWorkIsValid, agentWorkNoteOf, agentWorkRefusal, agentWorkWindow, formatTicketKey } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
 import { ACCESS_TOKEN_CLOCK } from "../access-tokens/clock.js";
@@ -76,7 +76,7 @@ export class AgentWorkService {
         kind: "ticket.agent_work_ended",
         subjectType: "ticket",
         subjectId: ticketId,
-        payload: { key: `${project.key}-${ticket.number}`, reason: "agent" satisfies AgentWorkEndReason },
+        payload: { key: formatTicketKey(project.key, ticket), reason: "agent" satisfies AgentWorkEndReason },
       });
     }
     const until = agentWorkEnd(now, window.minutes);
@@ -91,7 +91,7 @@ export class AgentWorkService {
         subjectType: "ticket",
         subjectId: ticketId,
         // A nota nunca entra no evento: só a validade.
-        payload: { key: `${project.key}-${ticket.number}`, until: until.toISOString() },
+        payload: { key: formatTicketKey(project.key, ticket), until: until.toISOString() },
       });
     }
     return { since: since.toISOString(), until: until.toISOString(), note };
@@ -141,15 +141,15 @@ export class AgentWorkService {
    */
   async endForArchivedProject(tx: TenantClient, principal: Principal, projectId: string): Promise<void> {
     await touchProjectVersion(tx, projectId); // ADR 0046: marca; o toque sai no fim da transação (a consulta do lote segue sendo uma só).
-    const rows = await tx.$queryRaw<{ id: string; number: number; key: string; until: Date }[]>`
+    const rows = await tx.$queryRaw<{ id: string; number: number; local: boolean; key: string; until: Date }[]>`
       with marked as (
-        select id, number, agent_work_until as until from tickets
+        select id, number, local, agent_work_until as until from tickets
         where project_id = ${projectId}::uuid and agent_work_until is not null order by id for update
       ), cleared as (
         update tickets set agent_work_started_at = null, agent_work_until = null, agent_work_person_id = null, agent_work_note = null
         from marked where tickets.id = marked.id returning tickets.id
       )
-      select marked.id, marked.number, projects.key, marked.until
+      select marked.id, marked.number, marked.local, projects.key, marked.until
       from marked join cleared on cleared.id = marked.id join projects on projects.id = ${projectId}::uuid`;
     const now = this.clock.now();
     await this.activity.recordMany(
@@ -161,15 +161,15 @@ export class AgentWorkService {
           kind: "ticket.agent_work_ended",
           subjectType: "ticket" as const,
           subjectId: row.id,
-          payload: { key: `${row.key}-${row.number}`, reason: "archived" satisfies AgentWorkEndReason },
+          payload: { key: formatTicketKey(row.key, row), reason: "archived" satisfies AgentWorkEndReason },
         })),
     );
   }
 
   private async clearMarkers(tx: TenantClient, principal: Principal, projectKey: string, ids: readonly string[], reason: AgentWorkEndReason): Promise<void> {
     if (ids.length === 0) return;
-    const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; started: Date | null; until: Date | null }[]>`
-      select id, project_id, number, agent_work_started_at as started, agent_work_until as until
+    const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; local: boolean; started: Date | null; until: Date | null }[]>`
+      select id, project_id, number, local, agent_work_started_at as started, agent_work_until as until
       from tickets where id = any(${[...ids]}::uuid[]) and agent_work_until is not null order by id for update`;
     const now = this.clock.now();
     for (const row of rows) {
@@ -183,7 +183,7 @@ export class AgentWorkService {
           kind: "ticket.agent_work_ended",
           subjectType: "ticket",
           subjectId: row.id,
-          payload: { key: `${projectKey}-${row.number}`, reason },
+          payload: { key: formatTicketKey(projectKey, row), reason },
         });
       }
     }
@@ -191,7 +191,7 @@ export class AgentWorkService {
 
   /** Inexistente, de outra organização (RLS) ou privado sem papel: o mesmo 404. */
   private async visible(tx: TenantClient, principal: Principal, id: string) {
-    const ticket = await tx.ticket.findFirst({ where: { id }, select: { id: true, number: true, parentId: true, projectId: true, agentWorkUntil: true } });
+    const ticket = await tx.ticket.findFirst({ where: { id }, select: { id: true, number: true, local: true, parentId: true, projectId: true, agentWorkUntil: true } });
     if (!ticket) throw new NotFoundException("Ticket não encontrado.");
     const project = await tx.project.findFirst({ where: { id: ticket.projectId } });
     if (!project || !this.authorization.canView(principal.actor, project)) throw new NotFoundException("Ticket não encontrado.");

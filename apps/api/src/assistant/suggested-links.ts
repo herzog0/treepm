@@ -9,7 +9,7 @@
  * sugerida. Nada aqui lê banco: quem chama entrega a árvore que a rota já leu. Falha, prazo ou sinal abortado devolvem as
  * sugeridas como vieram.
  */
-import { descriptionExcerpt, fuseBy, triageRelated } from "@treepm/domain";
+import { descriptionExcerpt, fuseBy, triageRelated, formatTicketKey } from "@treepm/domain";
 import type { FusionRule } from "@treepm/domain";
 import { oneLine } from "./elaboration.js";
 import { ELABORATION_MAX_LINKS } from "./prompts.js";
@@ -24,7 +24,7 @@ export const SUGGESTED_LOOKUP_MAX = 5;
 /** Teto do prazo da segunda chamada, em milissegundos; ela usa o que sobrou do prazo da elaboração. */
 export const SUGGESTED_LOOKUP_TIMEOUT_MAX_MS = 8_000;
 
-export type LookupTicket = { id: string; number: number; title: string; description: string; status: string };
+export type LookupTicket = { id: string; number: number; local: boolean; title: string; description: string; status: string };
 
 export type LinkLookupInput = {
   /** As ligações já aceitas (depois do descarte do servidor) e as sugeridas que sobraram dele. */
@@ -75,7 +75,7 @@ export type LinkLookupResult = {
 };
 
 export async function linkExistingSuggestions(input: LinkLookupInput): Promise<LinkLookupResult> {
-  const keyOf = (ticket: LookupTicket): string => `${input.projectKey}-${ticket.number}`;
+  const keyOf = (ticket: LookupTicket): string => formatTicketKey(input.projectKey, ticket);
   // O duplicado e o lugar escolhido (com os ancestrais) nem concorrem: fora da triagem, não vão ao Claude e não podem ser alvo.
   const tree = input.tree.filter((ticket) => keyOf(ticket) !== input.duplicateKey && !input.excludeIds?.has(ticket.id));
   const byKey = new Map(tree.map((ticket) => [keyOf(ticket), ticket]));

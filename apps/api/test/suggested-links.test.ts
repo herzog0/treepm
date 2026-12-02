@@ -8,9 +8,9 @@ import type { SemanticSearch } from "../src/assistant/semantic-triage.js";
 
 // ADR 0052, item 4 (R6): quem decide se a tarefa sugerida já existe é o Claude, numa segunda chamada curta.
 const tree: LookupTicket[] = [
-  { id: "t1", number: 1, title: "Reimportar sem duplicar: guardar a origem de cada ticket", description: "Guardar o vínculo de cada ticket com o item externo, para não duplicar ao sincronizar.", status: "todo" },
-  { id: "t2", number: 2, title: "Tela de ajustes do projeto", description: "Preferências gerais.", status: "todo" },
-  { id: "t3", number: 3, title: "Importar tickets de Jira", description: "Importar por lista, uma vez.", status: "done" },
+  { id: "t1", number: 1, local: false, title: "Reimportar sem duplicar: guardar a origem de cada ticket", description: "Guardar o vínculo de cada ticket com o item externo, para não duplicar ao sincronizar.", status: "todo" },
+  { id: "t2", number: 2, local: false, title: "Tela de ajustes do projeto", description: "Preferências gerais.", status: "todo" },
+  { id: "t3", number: 3, local: false, title: "Importar tickets de Jira", description: "Importar por lista, uma vez.", status: "done" },
 ];
 const task = (title: string, motivo = "o pedido precisa disto", description = "Guardar o vínculo com o item externo"): ElaborationSuggestion => ({ title, description, motivo });
 const link = (dependeDe: string, de: ElaborationLink["de"] = "pai", motivo = "m"): ElaborationLink => ({ de, dependeDe, motivo });
@@ -127,7 +127,7 @@ describe("o que vai ao Claude na segunda chamada", () => {
 
   it("até 10 candidatos por sugerida", async () => {
     expect(SUGGESTED_CANDIDATES).toBe(10);
-    const many: LookupTicket[] = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, number: i + 1, title: `Vínculo externo número ${i}`, description: "vínculo externo", status: "todo" }));
+    const many: LookupTicket[] = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, number: i + 1, local: false, title: `Vínculo externo número ${i}`, description: "vínculo externo", status: "todo" }));
     const matcher = new Scripted();
     await run(matcher, { tree: many });
     expect((matcher.calls[0] as ExistingMatchInput).tasks[0]!.candidates).toHaveLength(10);
@@ -258,7 +258,7 @@ describe("candidatos por palavras e por vetor", () => {
   });
 
   it("vizinho fora da árvore é ignorado e os candidatos nunca passam de 10", async () => {
-    const many: LookupTicket[] = Array.from({ length: 25 }, (_, i) => ({ id: `m${i}`, number: 100 + i, title: `Outro ${i}`, description: "", status: "todo" }));
+    const many: LookupTicket[] = Array.from({ length: 25 }, (_, i) => ({ id: `m${i}`, number: 100 + i, local: false, title: `Outro ${i}`, description: "", status: "todo" }));
     const semantic = semanticOf(() => ["fora", ...many.map((m) => m.id)]);
     const matcher = new Scripted();
     await run(matcher, { suggested: [noWordsTask], semantic, tree: [...tree, ...many] });

@@ -2,6 +2,7 @@
  * Tickets relacionados e o lugar do ticket novo (ADR 0052, itens 2 e 3). Lógica pura: nada aqui fala com banco ou rede; a
  * escolha entre ramos (uma pergunta ao Jev) entra por `choose`.
  */
+import { formatTicketKey } from "@treepm/domain";
 import { MAX_ALTERNATIVES } from "./placement-search.js";
 import type { PlacementOutcome, PlacementTarget } from "./placement-search.js";
 
@@ -195,7 +196,7 @@ export async function resolvePlacement(input: ResolveInput): Promise<PlacementRe
  * probabilidades; e o duplicado. Só tickets da árvore da procura (sem ideias nem cancelados).
  */
 export function relatedListing(
-  tickets: readonly { id: string; parentId: string | null; number: number; title: string; status: string }[],
+  tickets: readonly { id: string; parentId: string | null; number: number; local: boolean; title: string; status: string }[],
   projectKey: string,
   related: readonly { id: string }[],
   duplicateId: string | null,
@@ -204,14 +205,13 @@ export function relatedListing(
   duplicate: { id: string; key: string; title: string; status: string } | null;
 } {
   const byId = new Map(tickets.map((ticket) => [ticket.id, ticket]));
-  const keyOf = (number: number): string => `${projectKey}-${number}`;
   const listed = related.flatMap((entry) => {
     const ticket = byId.get(entry.id);
     if (!ticket) return [];
     const path: { id: string; title: string }[] = [];
     for (let up = ticket.parentId === null ? undefined : byId.get(ticket.parentId); up; up = up.parentId === null ? undefined : byId.get(up.parentId)) path.unshift({ id: up.id, title: up.title });
-    return [{ id: ticket.id, key: keyOf(ticket.number), title: ticket.title, status: ticket.status, path }];
+    return [{ id: ticket.id, key: formatTicketKey(projectKey, ticket), title: ticket.title, status: ticket.status, path }];
   });
   const found = duplicateId === null ? undefined : byId.get(duplicateId);
-  return { related: listed, duplicate: found ? { id: found.id, key: keyOf(found.number), title: found.title, status: found.status } : null };
+  return { related: listed, duplicate: found ? { id: found.id, key: formatTicketKey(projectKey, found), title: found.title, status: found.status } : null };
 }

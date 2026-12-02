@@ -3,7 +3,7 @@ import type { Editor, JSONContent, MarkdownToken } from "@tiptap/core";
 import { personLink } from "@treepm/domain";
 
 /** Chave de ticket logo depois do `#` (a mesma regra de `scanTicketKeys`, com fronteira no fim). */
-const TICKET_AT_START = /^#([A-Z][A-Z0-9]*-\d+)(?![\p{L}\p{N}_-])/u;
+const TICKET_AT_START = /^#([A-Z][A-Z0-9]*-L?\d+)(?![\p{L}\p{N}_-])/u;
 /** O que não pode vir antes do `#` para a chave valer como menção (mesma regra de `scanTicketRefs`). */
 const GLUED = /[\p{L}\p{N}_#/&=?-]/u;
 const PERSON_AT_START = /^\[@((?:[^[\]\\\n]|\\.)*)\]\(person:([A-Za-z0-9_-]+)\)/;

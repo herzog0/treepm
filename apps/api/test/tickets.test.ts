@@ -32,6 +32,7 @@ describe("criação e leitura", () => {
       id: expect.any(String),
       projectId: projectOf("priv"),
       number: 1,
+      local: false,
       key: "PRIV-1",
       parentId: null,
       title: "Primeiro",

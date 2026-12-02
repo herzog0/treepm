@@ -1,4 +1,6 @@
 import type { TenantClient } from "@treepm/db";
+import { compareTicketNumbers } from "@treepm/domain";
+import type { TicketNumber } from "@treepm/domain";
 import { z } from "zod";
 import { dependencyNeedSchema } from "./tickets.schema.js";
 
@@ -14,7 +16,7 @@ export type ListedDependency = z.output<typeof listedDependencySchema>;
 export async function readProjectDependencies(
   tx: TenantClient,
   projectId: string,
-  number: ReadonlyMap<string, number>,
+  number: ReadonlyMap<string, TicketNumber>,
 ): Promise<Map<string, ListedDependency[]>> {
   const rows = await tx.$queryRaw<{ from_ticket_id: string; to_ticket_id: string; need: string }[]>`
     select from_ticket_id, to_ticket_id, need from ticket_relations
@@ -26,7 +28,8 @@ export async function readProjectDependencies(
     if (list) list.push(entry);
     else result.set(row.from_ticket_id, [entry]);
   }
-  const numberOf = (id: string) => number.get(id) ?? Number.MAX_SAFE_INTEGER;
-  for (const list of result.values()) list.sort((a, b) => numberOf(a.id) - numberOf(b.id));
+  const last: TicketNumber = { number: Number.MAX_SAFE_INTEGER, local: true };
+  const numberOf = (id: string) => number.get(id) ?? last;
+  for (const list of result.values()) list.sort((a, b) => compareTicketNumbers(numberOf(a.id), numberOf(b.id)));
   return result;
 }
