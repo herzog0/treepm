@@ -112,7 +112,7 @@ function appClient(me: Me = admin()): ApiClient {
 
 const target = (...ids: string[]) => ({ parentId: ids.at(-1) ?? null, path: ids.map((id) => ({ id, title: summaries.find((t) => t.id === id)!.title })) });
 
-const proposal = { title: "Password reset", description: "Forgotten password and reset flows.", tickets: [{ id: "t2", number: 2, title: "Form" }, { id: "t3", number: 3, title: "Tests" }] };
+const proposal = { title: "Password reset", description: "Forgotten password and reset flows.", tickets: [{ id: "t2", number: 2, local: false, title: "Form" }, { id: "t3", number: 3, local: false, title: "Tests" }] };
 
 describe.each(["en", "es-MX"] as const)("full screens in %s", (language) => {
   it("has a Portuguese word list to look for", () => {

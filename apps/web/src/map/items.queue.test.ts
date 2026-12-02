@@ -12,6 +12,7 @@ const ticket = (id: string, extra: Partial<TicketSummary> = {}): TicketSummary =
   id,
   projectId: "p",
   number: ++number,
+  local: false,
   key: `P-${number}`,
   parentId: null,
   title: id,

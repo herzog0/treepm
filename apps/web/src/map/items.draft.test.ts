@@ -5,7 +5,7 @@ import { ACCENT_COLOR, DRAFT_NODE_ID, buildMapItems } from "./items.js";
 const org = { orgId: "org_1", name: "Equipe Alfa", slug: "alfa" };
 const project: Project = { id: "p1", name: "Alfa", key: "ALFA", visibility: "organization", archivedAt: null, members: [], teamIds: [] };
 const ticket = (id: string, number: number, parentId: string | null, status: TicketSummary["status"]): TicketSummary => ({
-  id, projectId: "p1", number, key: `ALFA-${number}`, parentId, title: `T${number}`, status, progress: null, assigneeIds: [], descriptionExcerpt: "",
+  id, projectId: "p1", number, local: false, key: `ALFA-${number}`, parentId, title: `T${number}`, status, progress: null, assigneeIds: [], descriptionExcerpt: "",
 });
 const parent = (id: string, number: number, parentId: string | null): TicketSummary => ({ ...ticket(id, number, parentId, "todo"), progress: { done: 1, total: 1, excluded: 0 } });
 const tickets = { p1: [parent("t1", 1, null), ticket("t2", 2, "t1", "done"), ticket("g3", 3, null, "todo")] };

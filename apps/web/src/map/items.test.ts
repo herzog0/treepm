@@ -19,6 +19,7 @@ const ticket = (id: string, projectId: string, number: number, title: string, pa
   id,
   projectId,
   number,
+  local: false,
   key: `K-${number}`,
   parentId,
   title,

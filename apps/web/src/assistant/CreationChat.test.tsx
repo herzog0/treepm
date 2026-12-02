@@ -678,9 +678,9 @@ describe("proposal of a new parent ticket (ADR 0031, ADR 0034)", () => {
     title: "Redefinição de senha",
     description: "Fluxos de senha esquecida e de reset.",
     tickets: [
-      { id: "t3", number: 3, title: "Senha esquecida" },
-      { id: "t5", number: 5, title: "Reset por SMS" },
-      { id: "t7", number: 7, title: "Link expirado" },
+      { id: "t3", number: 3, local: false, title: "Senha esquecida" },
+      { id: "t5", number: 5, local: false, title: "Reset por SMS" },
+      { id: "t7", number: 7, local: false, title: "Link expirado" },
     ],
   };
   const withProposal = (extra: Partial<PlacementOutcome> = {}) => makePlacement({ destination: target("t1", "t2"), groupProposal: proposal, ...extra });
@@ -855,7 +855,7 @@ describe("proposal of a new parent ticket (ADR 0031, ADR 0034)", () => {
     });
 
     it("a new search brings its own proposal, with everything checked again", async () => {
-      const second = { ...proposal, title: "Outro grupo", tickets: [{ id: "t5", number: 5, title: "Reset por SMS" }] };
+      const second = { ...proposal, title: "Outro grupo", tickets: [{ id: "t5", number: 5, local: false, title: "Reset por SMS" }] };
       const findPlacement = vi.fn().mockResolvedValueOnce(ok(withProposal())).mockResolvedValue(ok(withProposal({ groupProposal: second })));
       setup(resumed(withProposal(), { findPlacement }));
       await shown();
@@ -1075,7 +1075,7 @@ describe("warning on the path card for a concluded destination (ADR 0068)", () =
   });
 
   it("also warns beside the proposal of a new parent ticket, because the new ticket goes into the same concluded destination", async () => {
-    const proposal = { title: "Grupo novo", description: "", tickets: [{ id: "t3", number: 3, title: "Em andamento" }] };
+    const proposal = { title: "Grupo novo", description: "", tickets: [{ id: "t3", number: 3, local: false, title: "Em andamento" }] };
     setup(resumed(makePlacement({ destination: at("t1", "t2"), groupProposal: proposal })), { tickets: withDone });
     const card = await search();
     expect(within(card).getByRole("button", { name: "Criar ticket pai e mover" })).toBeInTheDocument();

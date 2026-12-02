@@ -5,7 +5,7 @@ import { generatedTickets } from "./generatedProject.js";
 
 const tree = (count: number, chain: number) => {
   const tickets = generatedTickets(count, chain);
-  const nodes = tickets.map((ticket) => ({ id: ticket.id, parentId: ticket.parentId, status: ticket.status, number: ticket.number, priority: 0 }));
+  const nodes = tickets.map((ticket) => ({ id: ticket.id, parentId: ticket.parentId, status: ticket.status, number: ticket.number, local: ticket.local, priority: 0 }));
   return explodedTree(nodes, dependencyEdges(tickets), null);
 };
 

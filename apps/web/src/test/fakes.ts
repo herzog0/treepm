@@ -45,7 +45,7 @@ export function makeTicket(id: string, projectId: string, number: number, title:
   const status = extra.status ?? "todo";
   // O servidor só dá lugar na fila a ticket aberto e sem filhos (ADR 0068): aqui, quem traz progresso é pai.
   const place = status === "done" || status === "cancelled" || (extra.progress ?? null) !== null ? null : "free";
-  return { id, projectId, number, key, parentId: null, title, status: "todo", progress: null, assigneeIds: [], descriptionExcerpt: "", priority: 0, blocked: false, place, dueDate: null, labels: [], ...extra };
+  return { id, projectId, number, local: false, key, parentId: null, title, status: "todo", progress: null, assigneeIds: [], descriptionExcerpt: "", priority: 0, blocked: false, place, dueDate: null, labels: [], ...extra };
 }
 
 /** Conversa de criação com a IA (ADR 0029): uma troca de mensagens e, por padrão, um rascunho. */
@@ -1202,7 +1202,7 @@ export function makeTreeClient(data: FakeData = {}): ApiClient {
       const createdAt = (entry: TicketSummary) => data.ideaCreatedAt?.[entry.id] ?? "2026-11-20T10:00:00.000Z";
       const roots = all.filter((entry) => entry.projectId === projectId && entry.idea?.root === true);
       roots.sort((a, b) => order[(a.idea as { stage: keyof typeof order }).stage] - order[(b.idea as { stage: keyof typeof order }).stage] || createdAt(a).localeCompare(createdAt(b)) || a.number - b.number);
-      return ok(roots.map((entry) => ({ id: entry.id, number: entry.number, key: entry.key, title: entry.title, stage: (entry.idea as { stage: IdeaStage }).stage, path: pathOf(entry), createdAt: createdAt(entry) })));
+      return ok(roots.map((entry) => ({ id: entry.id, number: entry.number, local: entry.local, key: entry.key, title: entry.title, stage: (entry.idea as { stage: IdeaStage }).stage, path: pathOf(entry), createdAt: createdAt(entry) })));
     }),
     putIdeaStage: vi.fn(async (id: string, body) => {
       const entry = find(id);
