@@ -510,6 +510,11 @@ export class TicketsService {
       }
       if (Object.keys(data).length > 0) await tx.ticket.update({ where: { orgId_id: { orgId: project.orgId, id: row.id } }, data });
     }
+    // O resumo do ramo ("O que entra aqui", escrito pela IA ou por uma pessoa) também guarda a chave como texto.
+    for (const row of await tx.branchSummary.findMany({ where: { projectId: project.id, summary: { contains: oldKey } }, select: { ticketId: true, summary: true } })) {
+      const rewritten = row.summary.replace(whole, newKey);
+      if (rewritten !== row.summary) await tx.branchSummary.update({ where: { orgId_ticketId: { orgId: project.orgId, ticketId: row.ticketId } }, data: { summary: rewritten } });
+    }
     await touchProjectVersion(tx, project.id); // ADR 0046: a chave e as descrições mudaram; o mapa aberto se atualiza.
     // Histórico: toda chave guardada como texto (valor exato `"ABC-12"` do JSON), em qualquer campo do evento.
     await tx.$executeRaw`

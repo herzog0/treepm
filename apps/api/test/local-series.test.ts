@@ -132,8 +132,10 @@ describe("passar um ticket para a série local", () => {
          early_start_person_id = $5, early_start_at = now(), early_start_via_mcp = false, early_start_reason = $4 where id = $1`,
       [citer.id, `espera ${target.key}`, `bloqueado por ${target.key}.`, `como ${target.key}`, person],
     );
+    await h.pool.query("insert into branch_summaries (org_id, project_id, ticket_id, summary, content_mark, source, model) values ($1,$2,$3,$4,'',$5,$6)", [ORG, P(), citer.id, `Entra aqui o que depende de ${target.key}.`, "assistant", "m"]);
     const made = await svc((tickets, tx, principal) => tickets.makeLocal(tx, principal, target.id));
     const key = `PRIV-L${made.number}`;
+    expect((await h.pool.query("select summary from branch_summaries where ticket_id = $1", [citer.id])).rows[0].summary).toBe(`Entra aqui o que depende de ${key}.`);
     const row = (await h.pool.query("select title, agent_work_note, impediment_reason, early_start_reason from tickets where id = $1", [citer.id])).rows[0];
     expect(row).toEqual({ title: `Depois de ${key}`, agent_work_note: `espera ${key}`, impediment_reason: `bloqueado por ${key}.`, early_start_reason: `como ${key}` });
   });
