@@ -19,6 +19,7 @@ type RawRow = {
   id: string;
   project_id: string;
   number: number;
+  local: boolean;
   parent_id: string | null;
   title: string;
   description: string;
@@ -94,13 +95,13 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
         select c.org_id, c.project_id, c.id, it.depth + 1 from tickets c join idea_tree it on c.org_id = it.org_id and c.project_id = it.project_id and c.parent_id = it.id
         where it.depth < ${MAX_TREE_DEPTH}::int
       )
-      select id, project_id, number, parent_id, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, idea_stage,
+      select id, project_id, number, local, parent_id, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, idea_stage,
              agent_work_started_at, agent_work_until, agent_work_note, priority,
              to_char(due_date, 'YYYY-MM-DD') as due_date,
              (impediment_reason is not null and status not in ('done', 'cancelled')) as blocked,
              ${QUEUE_PLACE_SQL} as place,
              early_start_via_mcp, early_start_veto_at is not null as early_start_vetoed
-      from tickets t where project_id = ${projectId}::uuid order by number asc`,
+      from tickets t where project_id = ${projectId}::uuid order by local asc, number asc`,
     tx.$queryRaw<{ ticket_id: string; person_id: string }[]>`
       select a.ticket_id, a.person_id from ticket_assignees a
       join tickets t on t.org_id = a.org_id and t.id = a.ticket_id
@@ -117,6 +118,7 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
     id: row.id,
     projectId: row.project_id,
     number: row.number,
+    local: row.local,
     parentId: row.parent_id,
     title: row.title,
     description: row.description,
@@ -136,9 +138,9 @@ export async function readSummaryRows(tx: TenantClient, projectId: string): Prom
   }));
 }
 
-export type IdeaRoot = { id: string; number: number; stage: IdeaStage };
+export type IdeaRoot = { id: string; number: number; local: boolean; stage: IdeaStage };
 /** O ancestral mais próximo (ele incluído) com prioridade diferente de 0 (ADR 0047); `null` quando a cadeia toda é 0. */
-export type PrioritySource = { id: string; number: number; value: number };
+export type PrioritySource = { id: string; number: number; local: boolean; value: number };
 /** `early`: a marca de adiantável do próprio ticket (ADR 0073), crua (`mcp`, `person` ou nula; aparece só com o lugar `early`) e o veto. */
 export type TicketBranch = { progress: TicketProgress | null; ideaRoot: IdeaRoot | null; prioritySource: PrioritySource | null; place: QueuePlace | null; early: { mark: "mcp" | "person" | null; vetoed: boolean } };
 
@@ -161,7 +163,7 @@ export async function readBranchOf(tx: TenantClient, scope: TicketScope, ids: re
   const result = new Map<string, TicketBranch>();
   if (ids.length === 0) return result;
   const rows = await tx.$queryRaw<
-    { origin: string; done: bigint | null; total: bigint | null; excluded: bigint | null; ideas: bigint | null; root_id: string | null; root_number: number | null; root_stage: string | null; prio_id: string | null; prio_number: number | null; prio_value: number | null; place: string | null; early_via_mcp: boolean | null; early_vetoed: boolean }[]
+    { origin: string; done: bigint | null; total: bigint | null; excluded: bigint | null; ideas: bigint | null; root_id: string | null; root_number: number | null; root_local: boolean | null; root_stage: string | null; prio_id: string | null; prio_number: number | null; prio_local: boolean | null; prio_value: number | null; place: string | null; early_via_mcp: boolean | null; early_vetoed: boolean }[]
   >`
     with recursive
     base as (select org_id, project_id, id from tickets where org_id = ${scope.orgId} and project_id = ${scope.projectId}::uuid and id = any(${[...new Set(ids)]}::uuid[])),
@@ -174,20 +176,20 @@ export async function readBranchOf(tx: TenantClient, scope: TicketScope, ids: re
       where d.status not in ('done', 'cancelled')
     ),
     up as (
-      select s.id as origin, t.org_id, t.project_id, t.id, t.number, t.parent_id, t.idea_stage, t.priority, 1 as depth
+      select s.id as origin, t.org_id, t.project_id, t.id, t.number, t.local, t.parent_id, t.idea_stage, t.priority, 1 as depth
       from sel s join tickets t on t.org_id = s.org_id and t.project_id = s.project_id and t.id = s.id
       union all
-      select up.origin, t.org_id, t.project_id, t.id, t.number, t.parent_id, t.idea_stage, t.priority, up.depth + 1
+      select up.origin, t.org_id, t.project_id, t.id, t.number, t.local, t.parent_id, t.idea_stage, t.priority, up.depth + 1
       from tickets t join up on t.org_id = up.org_id and t.project_id = up.project_id and t.id = up.parent_id
       where up.depth < ${MAX_TREE_DEPTH}::int
     ),
     roots as (
-      select distinct on (origin) origin, id, number, idea_stage from up where idea_stage is not null order by origin, depth
+      select distinct on (origin) origin, id, number, local, idea_stage from up where idea_stage is not null order by origin, depth
     ),
     -- Os tickets pedidos e os seus alvos que estão numa ideia: o que QUEUE_PLACE_SQL olha.
     idea_tree as (select origin as id from roots),
     prio as (
-      select distinct on (origin) origin, id, number, priority from up where priority <> 0 order by origin, depth
+      select distinct on (origin) origin, id, number, local, priority from up where priority <> 0 order by origin, depth
     ),
     down as (
       select s.id as origin, t.org_id, t.project_id, t.id, t.status, (t.idea_stage is not null) as is_root, (t.idea_stage is not null) as inside, 1 as depth
@@ -210,8 +212,8 @@ export async function readBranchOf(tx: TenantClient, scope: TicketScope, ids: re
            case when r.id is null then c.total else 0 end as total,
            case when r.id is null then c.excluded else 0 end as excluded,
            c.ideas,
-           r.id as root_id, r.number as root_number, r.idea_stage as root_stage,
-           pr.id as prio_id, pr.number as prio_number, pr.priority as prio_value,
+           r.id as root_id, r.number as root_number, r.local as root_local, r.idea_stage as root_stage,
+           pr.id as prio_id, pr.number as prio_number, pr.local as prio_local, pr.priority as prio_value,
            ${QUEUE_PLACE_SQL} as place,
            case when t.early_start_at is null then null else t.early_start_via_mcp end as early_via_mcp,
            t.early_start_veto_at is not null as early_vetoed
@@ -220,8 +222,8 @@ export async function readBranchOf(tx: TenantClient, scope: TicketScope, ids: re
   for (const row of rows) {
     result.set(row.origin, {
       progress: row.ideas === null ? null : { done: Number(row.done), total: Number(row.total), excluded: Number(row.excluded), ideas: Number(row.ideas) },
-      ideaRoot: row.root_id === null ? null : { id: row.root_id, number: row.root_number as number, stage: ideaStageSchema.parse(row.root_stage) },
-      prioritySource: row.prio_id === null ? null : { id: row.prio_id, number: row.prio_number as number, value: row.prio_value as number },
+      ideaRoot: row.root_id === null ? null : { id: row.root_id, number: row.root_number as number, local: row.root_local as boolean, stage: ideaStageSchema.parse(row.root_stage) },
+      prioritySource: row.prio_id === null ? null : { id: row.prio_id, number: row.prio_number as number, local: row.prio_local as boolean, value: row.prio_value as number },
       place: placeOf(row.place),
       early: { mark: row.early_via_mcp === null ? null : row.early_via_mcp ? "mcp" : "person", vetoed: row.early_vetoed },
     });

@@ -195,7 +195,7 @@ export async function resolvePlacement(input: ResolveInput): Promise<PlacementRe
  * probabilidades; e o duplicado. Só tickets da árvore da procura (sem ideias nem cancelados).
  */
 export function relatedListing(
-  tickets: readonly { id: string; parentId: string | null; number: number; title: string; status: string }[],
+  tickets: readonly { id: string; parentId: string | null; number: number; local: boolean; title: string; status: string }[],
   projectKey: string,
   related: readonly { id: string }[],
   duplicateId: string | null,

@@ -6,7 +6,7 @@ import type { BranchJudge } from "../src/assistant/ports.js";
 
 // ADR 0052, revisão 1, ponto 4: um nível com 60 candidatos de texto cheio decide em vez de parar por tamanho.
 let number = 0;
-const ticket = (id: string, parentId: string | null, title: string, description = ""): TreeTicket => ({ id, parentId, number: ++number, title, description, status: "todo" });
+const ticket = (id: string, parentId: string | null, title: string, description = ""): TreeTicket => ({ id, parentId, number: ++number, local: false, title, description, status: "todo" });
 const tickets: TreeTicket[] = [];
 for (let i = 0; i < 60; i++) {
   tickets.push(ticket(`g${i}`, null, `Agrupador ${i}`, `Descrição do agrupador ${i}. `.repeat(12)));

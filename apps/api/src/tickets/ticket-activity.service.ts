@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { canCommentTicket, canEditContributions, isValidDueDate, mergeDescriptionEdits } from "@treepm/domain";
+import { canCommentTicket, canEditContributions, isValidDueDate, mergeDescriptionEdits, formatTicketKey } from "@treepm/domain";
 import type { MergedEntry } from "@treepm/domain";
 import { z } from "zod";
 import { parseOutput } from "../common/zod.js";
@@ -23,6 +23,7 @@ const READ_KINDS = [
   "ticket.impediment_marked",
   "ticket.impediment_cleared",
   "ticket.early_start_marked",
+  "ticket.made_local",
   "ticket.early_start_cleared",
   "ticket.summary_updated",
   "ticket.contribution_added",
@@ -60,7 +61,7 @@ const MAX_BATCH = 500;
 
 type Position = { t: number; e: string; s: number };
 type CommentRow = Parameters<typeof toCommentEntry>[0];
-type RefDraft = { id: string | null; key: string | null; number: number | null };
+type RefDraft = { id: string | null; key: string | null; number: number | null; local?: boolean };
 
 /**
  * Uma mudança do histórico do Linear como está em `external_history_entries.changes` (o formato de `linearHistoryChanges`, no domínio):
@@ -105,6 +106,7 @@ type Data =
   | { type: "dependency_need_changed"; ticket: RefDraft; from: z.output<typeof dependencyNeedSchema>; to: z.output<typeof dependencyNeedSchema> }
   | { type: "impediment_marked" | "impediment_cleared" }
   | { type: "early_start_marked" }
+  | { type: "made_local"; previousKey: string }
   | { type: "early_start_cleared"; cause: EarlyStartClearCause }
   | { type: "labels_changed"; added: LabelItem[]; removed: LabelItem[] }
   | { type: "summary_updated"; source: "person" | "assistant" }
@@ -142,7 +144,7 @@ const MAY_BE_AUTOMATIC = new Set(["ticket.updated", "ticket.labels_changed", "ti
 const EARLY_START_CLEAR_CAUSES = ["removed", "dependency", "finished", "child"] as const;
 type EarlyStartClearCause = (typeof EARLY_START_CLEAR_CAUSES)[number];
 const fromTo = <T extends z.ZodType>(schema: T) => z.object({ from: schema, to: schema });
-const issueKey = /^[A-Za-z][A-Za-z0-9]*-(\d+)$/;
+const issueKey = /^[A-Za-z][A-Za-z0-9]*-(L?)(\d+)$/;
 const isMcp = (payload: unknown): boolean => typeof payload === "object" && payload !== null && (payload as Record<string, unknown>)["via"] === "mcp";
 const isAutomatic = (payload: unknown): boolean => typeof payload === "object" && payload !== null && (payload as Record<string, unknown>)["automatic"] === true;
 const refOf = (id: string | null): RefDraft | null => (id === null ? null : { id, key: null, number: null });
@@ -221,8 +223,9 @@ function draftsOf(row: { id: string; kind: string; actorPersonId: string | null;
           const caused = z.string().min(1).max(100).nullish().safeParse(p["causedBy"]);
           if (!v.success || !automatic.success || !caused.success) return;
           const key = caused.data ?? null;
-          const number = key === null ? null : Number(issueKey.exec(key)?.[1] ?? NaN);
-          const causedBy = key === null ? null : { id: null, key, number: Number.isSafeInteger(number) ? number : null };
+          const parsedKey = key === null ? null : issueKey.exec(key);
+          const number = parsedKey === null ? NaN : Number(parsedKey[2]);
+          const causedBy = key === null ? null : { id: null, key, number: Number.isSafeInteger(number) ? number : null, local: parsedKey?.[1] === "L" };
           out.push(make(index, id, { type: "status_changed", from: v.data.from, to: v.data.to, automatic: automatic.data ?? false, causedBy }));
         } else if (field === "priority") {
           const v = fromTo(z.number().int()).safeParse(p["priority"]);
@@ -272,6 +275,10 @@ function draftsOf(row: { id: string; kind: string; actorPersonId: string | null;
     case "ticket.impediment_cleared":
       return [make(0, row.id, { type: "impediment_cleared" })];
     // A marca de adiantável (ADR 0073): só o fato, quem fez e, ao sair, por quê; o motivo não está no evento.
+    case "ticket.made_local": {
+      const v = z.object({ previousKey: z.string().min(1).max(100) }).safeParse(p);
+      return v.success ? [make(0, row.id, { type: "made_local", previousKey: v.data.previousKey })] : [];
+    }
     case "ticket.early_start_marked":
       return [make(0, row.id, { type: "early_start_marked" })];
     case "ticket.early_start_cleared": {
@@ -568,7 +575,7 @@ export class TicketActivityService {
               projectId: project.id,
               OR: [...(ticketIds.size > 0 ? [{ id: { in: [...ticketIds] } }] : []), ...(numbers.size > 0 ? [{ number: { in: [...numbers] } }] : [])],
             },
-            select: { id: true, number: true, title: true },
+            select: { id: true, number: true, local: true, title: true },
           }),
       areaIds.size === 0 ? [] : tx.area.findMany({ where: { id: { in: [...areaIds] } }, select: { id: true, name: true } }),
     ]);
@@ -579,10 +586,10 @@ export class TicketActivityService {
     };
     const personById = new Map(people.map((p) => [p.id, { id: p.id, displayName: p.displayName, avatarUrl: p.avatarUrl }]));
     const byId = new Map(tickets.map((x) => [x.id, x]));
-    const byNumber = new Map(tickets.map((x) => [x.number, x]));
+    const byNumber = new Map(tickets.map((x) => [`${x.local ? "L" : ""}${x.number}`, x]));
     const ticketRef = (ref: RefDraft) => {
-      const found = ref.id ? byId.get(ref.id) : ref.number != null ? byNumber.get(ref.number) : undefined;
-      return found ? { id: found.id, key: `${project.key}-${found.number}`, title: found.title } : { id: null, key: ref.key, title: null };
+      const found = ref.id ? byId.get(ref.id) : ref.number != null ? byNumber.get(`${ref.local ? "L" : ""}${ref.number}`) : undefined;
+      return found ? { id: found.id, key: formatTicketKey(project.key, found), title: found.title } : { id: null, key: ref.key, title: null };
     };
     const person = (id: string | null) => (id ? (personById.get(id) ?? null) : null);
     const external = (data: External) => (data.externalName === undefined ? {} : { externalActor: { name: data.externalName } });
@@ -610,6 +617,8 @@ export class TicketActivityService {
           return { ...common, type: data.type };
         case "impediment_cleared":
           return { ...common, type: data.type };
+        case "made_local":
+          return { ...common, type: data.type, previousKey: data.previousKey };
         case "early_start_marked":
           return { ...common, type: data.type };
         case "early_start_cleared":

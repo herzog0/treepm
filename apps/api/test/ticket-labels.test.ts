@@ -320,7 +320,7 @@ describe("origens do Linear", () => {
     const runId = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001";
     await asService(h.app(), "admin", ORG, async (tx, principal) => {
       const project = await tx.project.findFirstOrThrow({ where: { id: P() } });
-      await h.app().get(LabelsService).applyTicketLabels(tx, principal, project, t, { add: [], remove: [bug.id] }, { event: { automatic: true, source: "linear_reimport", runId }, markRemovedHere: false });
+      await h.app().get(LabelsService).applyTicketLabels(tx, principal, project, { ...t, local: false }, { add: [], remove: [bug.id] }, { event: { automatic: true, source: "linear_reimport", runId }, markRemovedHere: false });
     });
     expect(await onTicket(t.id)).toEqual([]);
     expect(await refs()).toEqual([{ external_id: "i1:l1", local_id: bug.id, removed: false }]);

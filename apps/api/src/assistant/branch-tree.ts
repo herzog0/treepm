@@ -37,14 +37,14 @@ export function liveTickets<T extends { id: string; parentId: string | null; sta
  */
 export async function loadPlacementTree(tx: TenantClient, projectId: string): Promise<{ tickets: TreeTicket[]; notes: Map<string, string> }> {
   const [all, notes] = await Promise.all([
-    tx.$queryRaw<{ id: string; parentId: string | null; number: number; title: string; description: string; status: string; ideaStage: string | null }[]>`
-      select id, parent_id as "parentId", number, title, left(description, ${EXCERPT_READ}::int) as description, status, idea_stage as "ideaStage"
+    tx.$queryRaw<{ id: string; parentId: string | null; number: number; local: boolean; title: string; description: string; status: string; ideaStage: string | null }[]>`
+      select id, parent_id as "parentId", number, local, title, left(description, ${EXCERPT_READ}::int) as description, status, idea_stage as "ideaStage"
       from tickets where project_id = ${projectId}::uuid`,
     tx.branchSummary.findMany({ where: { projectId, source: "person" }, select: { ticketId: true, summary: true } }),
   ]);
   const live = liveTickets(all.map((t) => ({ ...t, status: t.status as TicketStatus, ideaStage: (t.ideaStage ?? null) as IdeaStage | null })));
   return {
-    tickets: live.map(({ id, parentId, number, title, description, status }) => ({ id, parentId, number, title, description, status })),
+    tickets: live.map(({ id, parentId, number, local, title, description, status }) => ({ id, parentId, number, local, title, description, status })),
     notes: new Map(notes.map((note) => [note.ticketId, note.summary])),
   };
 }
@@ -55,15 +55,15 @@ export async function loadPlacementTree(tx: TenantClient, projectId: string): Pr
  * organização e projeto (`ticket-scope.ts`).
  */
 export async function loadBranchSubtree(tx: TenantClient, scope: { orgId: string; projectId: string }, id: string): Promise<BranchNode[]> {
-  const rows = await tx.$queryRaw<{ id: string; parentId: string | null; number: number; title: string; description: string; status: string }[]>`
+  const rows = await tx.$queryRaw<{ id: string; parentId: string | null; number: number; local: boolean; title: string; description: string; status: string }[]>`
     with recursive down as (
-      select org_id, project_id, id, parent_id, number, title, status, left(description, ${EXCERPT_READ}::int) as description, 1 as depth
+      select org_id, project_id, id, parent_id, number, local, title, status, left(description, ${EXCERPT_READ}::int) as description, 1 as depth
       from tickets where org_id = ${scope.orgId} and project_id = ${scope.projectId}::uuid and id = ${id}::uuid
       union all
-      select t.org_id, t.project_id, t.id, t.parent_id, t.number, t.title, t.status, '' as description, down.depth + 1
+      select t.org_id, t.project_id, t.id, t.parent_id, t.number, t.local, t.title, t.status, '' as description, down.depth + 1
       from tickets t join down on t.org_id = down.org_id and t.project_id = down.project_id and t.parent_id = down.id
       where down.depth < ${MAX_TREE_DEPTH}::int and t.status <> 'cancelled' and t.idea_stage is null
     )
-    select id, parent_id as "parentId", number, title, status, description from down`;
+    select id, parent_id as "parentId", number, local, title, status, description from down`;
   return rows.map((row) => (row.id === id ? { ...row, parentId: null } : row));
 }

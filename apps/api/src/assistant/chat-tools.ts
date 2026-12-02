@@ -5,7 +5,8 @@ import type { ProjectQueryService } from "../query/project-query.service.js";
 import { ProjectToolExecutor, ToolInputError, parseToolInput } from "./ask-executor.js";
 import type { Labeler } from "./ask-executor.js";
 import { listTicketsInput, searchTicketsInput } from "./ask-tools.js";
-import { hasForbiddenChatChars } from "@treepm/domain";
+import { formatTicketKey, hasForbiddenChatChars, parseTicketKey } from "@treepm/domain";
+import type { ParsedTicketKey } from "@treepm/domain";
 import type { DraftToolState, ToolExecutor, ToolOutcome } from "./ports.js";
 import { DRAFT_BLOCKED, TOOL_DATA_HEADER } from "./prompts.js";
 
@@ -100,20 +101,19 @@ export function chatToolDefinitions(withDraft = false): { name: string; descript
 export type ChatProject = { id: string; key: string };
 
 /** A chave que o modelo escreveu (`TREEPM-88`, `treepm-88`, `#TREEPM-88`) em forma canônica; `null` se não tem forma de chave. */
-function parseKey(text: string): { project: string; number: number } | null {
-  const match = /^#?([A-Za-z][A-Za-z0-9]*)-([1-9]\d{0,8})$/.exec(text.trim());
-  return match ? { project: (match[1] as string).toUpperCase(), number: Number(match[2]) } : null;
+function parseKey(text: string): ParsedTicketKey | null {
+  return parseTicketKey(text);
 }
 
 /** As chaves de verdade nos dois sentidos: o que o modelo vê é o que está guardado. */
 function projectLabeler(key: string): Labeler {
   return {
-    label: (number) => `${key}-${number}`,
+    label: (ref) => formatTicketKey(key, ref),
     parse: (text) => {
       const parsed = parseKey(text);
-      return parsed && parsed.project === key.toUpperCase() ? parsed.number : null;
+      return parsed && parsed.project === key.toUpperCase() ? { number: parsed.number, local: parsed.local } : null;
     },
-    example: "TREEPM-88",
+    example: "TREEPM-88 (ou TREEPM-L3, da série local)",
   };
 }
 
@@ -126,7 +126,7 @@ function capped(json: string): string {
 /** Projeto ou ticket que não existe e projeto ou ticket que a pessoa não enxerga: a mesma mensagem. */
 const notFound = (what: "ticket" | "project", text: string): ToolInputError => {
   const parsed = what === "ticket" ? parseKey(text) : null;
-  const shown = parsed ? `${parsed.project}-${parsed.number}` : text.trim().replace(/^#/, "").toUpperCase();
+  const shown = parsed ? formatTicketKey(parsed.project, parsed) : text.trim().replace(/^#/, "").toUpperCase();
   return new ToolInputError(what === "ticket" ? `Ticket ${shown} não existe neste projeto.` : `Projeto ${shown} não existe.`);
 };
 

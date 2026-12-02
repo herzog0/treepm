@@ -1,7 +1,7 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { agentWorkIsValid, descriptionExcerpt, effectivePriorities, emptyQueueReason, searchTickets, utcToday, workQueue } from "@treepm/domain";
-import type { EmptyQueueReason, QueuePlace, TicketStatus, WorkTicket } from "@treepm/domain";
+import { agentWorkIsValid, descriptionExcerpt, effectivePriorities, emptyQueueReason, searchTickets, utcToday, workQueue, formatTicketKey, compareTicketNumbers } from "@treepm/domain";
+import type { TicketNumber, EmptyQueueReason, QueuePlace, TicketStatus, WorkTicket } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import { ACCESS_TOKEN_CLOCK } from "../access-tokens/clock.js";
 import type { AccessTokenClock } from "../access-tokens/clock.js";
@@ -40,24 +40,25 @@ export type ListOptions = {
   /** Uma ou mais situações; vazio ou ausente = todas. */
   status?: readonly TicketStatus[];
   /** Número do ticket: só os descendentes dele, em todos os níveis (o próprio ticket não entra). */
-  under?: number;
+  under?: TicketNumber;
   limit?: number;
   /** Cursor: devolve só tickets de número maior que este (o `after` da página anterior). */
-  after?: number;
+  after?: TicketNumber;
   /** Só os tickets atribuídos a esta pessoa. */
   assignedTo?: string;
 };
 
 /** `dueDate`: `Date` (meia-noite UTC) quando lido pelo Prisma, `AAAA-MM-DD` quando lido em SQL cru (`to_char`); ver `dueDateText`. */
-type Row = { id: string; number: number; title: string; description: string; status: string; parentId: string | null; agentWorkUntil?: Date | null; priority?: number; dueDate?: Date | string | null };
-const SUMMARY_SELECT = { id: true, number: true, title: true, description: true, status: true, parentId: true, agentWorkUntil: true, priority: true, dueDate: true } as const;
+type Row = { id: string; number: number; local: boolean; title: string; description: string; status: string; parentId: string | null; agentWorkUntil?: Date | null; priority?: number; dueDate?: Date | string | null };
+const SUMMARY_SELECT = { id: true, number: true, local: true, title: true, description: true, status: true, parentId: true, agentWorkUntil: true, priority: true, dueDate: true } as const;
 /** Como cada ticket do projeto aparece em relação às ideias, por id (uma consulta para o projeto todo, nunca uma por ticket). */
 type IdeaMap = ReadonlyMap<string, QueryIdea>;
 /** O que cada resumo precisa além da própria linha: a situação de ideia, a prioridade que vale (ADR 0047) e as etiquetas (ADR 0065), por id. */
 /** A marca de adiantável de um ticket (ADR 0073): adiantável agora (com a origem) e o veto. Ausente = nenhum dos dois. */
 type EarlyFact = { place: QueuePlace | null; early: "mcp" | "person" | null; vetoed: boolean };
 type Annex = { ideas: IdeaMap; effective: ReadonlyMap<string, number>; labels: ReadonlyMap<string, LabelView[]>; early: ReadonlyMap<string, EarlyFact> };
-const RELATED_ORDER = { number: "asc" } as const;
+const RELATED_ORDER = [{ local: "asc" }, { number: "asc" }] as const;
+const RELATION_ORDER = (side: "to" | "from") => [{ [side]: { local: "asc" } }, { [side]: { number: "asc" } }] as never;
 
 function clamp(value: number | undefined, fallback: number, max: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
@@ -107,19 +108,19 @@ export class ProjectQueryService {
   private async ideasOf(tx: TenantClient, scope: TicketScope, ids: readonly string[]): Promise<IdeaMap> {
     const out = new Map<string, QueryIdea>();
     if (ids.length === 0) return out;
-    const rows = await tx.$queryRaw<{ origin: string; root_id: string; root_number: number; idea_stage: string }[]>`
+    const rows = await tx.$queryRaw<{ origin: string; root_id: string; root_number: number; root_local: boolean; idea_stage: string }[]>`
       with recursive up as (
-        select t.id as origin, t.org_id, t.project_id, t.id, t.parent_id, t.number, t.idea_stage, 1 as depth
+        select t.id as origin, t.org_id, t.project_id, t.id, t.parent_id, t.number, t.local, t.idea_stage, 1 as depth
         from tickets t where t.org_id = ${scope.orgId} and t.project_id = ${scope.projectId}::uuid and t.id = any(${[...new Set(ids)]}::uuid[])
         union all
-        select up.origin, p.org_id, p.project_id, p.id, p.parent_id, p.number, p.idea_stage, up.depth + 1
+        select up.origin, p.org_id, p.project_id, p.id, p.parent_id, p.number, p.local, p.idea_stage, up.depth + 1
         from tickets p join up on p.org_id = up.org_id and p.project_id = up.project_id and p.id = up.parent_id
         where up.idea_stage is null and up.depth < ${MAX_TREE_DEPTH}::int
       )
-      select distinct on (origin) origin, id as root_id, number as root_number, idea_stage from up where idea_stage is not null order by origin, depth`;
+      select distinct on (origin) origin, id as root_id, number as root_number, local as root_local, idea_stage from up where idea_stage is not null order by origin, depth`;
     for (const row of rows) {
       const stage = ideaStageSchema.parse(row.idea_stage);
-      out.set(row.origin, row.origin === row.root_id ? { kind: "root", stage } : { kind: "inside", rootNumber: row.root_number });
+      out.set(row.origin, row.origin === row.root_id ? { kind: "root", stage } : { kind: "inside", rootNumber: row.root_number, rootLocal: row.root_local });
     }
     return out;
   }
@@ -133,12 +134,12 @@ export class ProjectQueryService {
     const project = await this.requireProject(tx, principal, projectId);
     const limit = clamp(options.limit, SEARCH_DEFAULT_LIMIT, SEARCH_MAX_LIMIT);
     const rows = await tx.$queryRaw<Row[]>`
-      select id, number, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id as "parentId", agent_work_until as "agentWorkUntil", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate"
+      select id, number, local, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id as "parentId", agent_work_until as "agentWorkUntil", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate"
       from tickets
       where project_id = ${projectId}::uuid
         and (${options.assignedTo ?? null}::uuid is null or id in (select ticket_id from ticket_assignees where person_id = ${options.assignedTo ?? null}::uuid))
-      order by number asc`;
-    const searchable = rows.map((row) => ({ key: `${project.key}-${row.number}`, number: row.number, title: row.title, descriptionExcerpt: descriptionExcerpt(row.description), row }));
+      order by local asc, number asc`;
+    const searchable = rows.map((row) => ({ key: formatTicketKey(project.key, row), number: row.number, local: row.local, title: row.title, descriptionExcerpt: descriptionExcerpt(row.description), row }));
     const found = cut(searchTickets(text, searchable, limit + 1), limit);
     const ideas = await this.annexOf(tx, scopeOf(project), found.rows.map((entry) => entry.row.id));
     return parseOutput(queryListSchema, { tickets: found.rows.map((entry) => this.summary(project.key, entry.row, ideas)), truncated: found.truncated });
@@ -149,42 +150,42 @@ export class ProjectQueryService {
    * 14 consultas fixas (projeto, ticket, filhos, seis de ligações, ancestrais, ideias, prioridade, etiquetas, lugar na fila), nenhuma por ticket. `related` (ADR 0061) é simétrica, uma
    * linha por par com o menor id em `from`: os dois lados são lidos e juntados numa lista só, sem direção.
    */
-  async ticket(tx: TenantClient, principal: Principal, projectId: string, number: number): Promise<QueryTicket> {
+  async ticket(tx: TenantClient, principal: Principal, projectId: string, ref: TicketNumber): Promise<QueryTicket> {
     const project = await this.requireProject(tx, principal, projectId);
-    const row = await tx.ticket.findFirst({ where: { projectId, number }, select: { ...SUMMARY_SELECT, impedimentReason: true } });
+    const row = await tx.ticket.findFirst({ where: { projectId, number: ref.number, local: ref.local }, select: { ...SUMMARY_SELECT, impedimentReason: true } });
     if (!row) throw new NotFoundException("Ticket não encontrado.");
     const children = await tx.ticket.findMany({
       where: { projectId, parentId: row.id },
       select: SUMMARY_SELECT,
-      orderBy: RELATED_ORDER,
+      orderBy: [...RELATED_ORDER],
       take: RELATED_MAX + 1,
     });
     const outgoing = async (kind: "mentions" | "depends_on" | "related"): Promise<Row[]> =>
       (await tx.ticketRelation.findMany({
         where: { projectId, fromTicketId: row.id, kind },
         select: { to: { select: SUMMARY_SELECT } },
-        orderBy: { to: RELATED_ORDER },
+        orderBy: RELATION_ORDER("to"),
         take: RELATED_MAX + 1,
       })).map((relation) => relation.to);
     const incoming = async (kind: "mentions" | "depends_on" | "related"): Promise<Row[]> =>
       (await tx.ticketRelation.findMany({
         where: { projectId, toTicketId: row.id, kind },
         select: { from: { select: SUMMARY_SELECT } },
-        orderBy: { from: RELATED_ORDER },
+        orderBy: RELATION_ORDER("from"),
         take: RELATED_MAX + 1,
       })).map((relation) => relation.from);
     // As dependências levam o tipo (ADR 0068), na mesma leitura da ligação.
     type DependencyEntry = Row & { need: string | null };
     const dependsOut = async (): Promise<DependencyEntry[]> =>
-      (await tx.ticketRelation.findMany({ where: { projectId, fromTicketId: row.id, kind: "depends_on" }, select: { need: true, to: { select: SUMMARY_SELECT } }, orderBy: { to: RELATED_ORDER }, take: RELATED_MAX + 1 })).map(
+      (await tx.ticketRelation.findMany({ where: { projectId, fromTicketId: row.id, kind: "depends_on" }, select: { need: true, to: { select: SUMMARY_SELECT } }, orderBy: RELATION_ORDER("to"), take: RELATED_MAX + 1 })).map(
         (relation) => ({ ...relation.to, need: relation.need }),
       );
     const dependsIn = async (): Promise<DependencyEntry[]> =>
-      (await tx.ticketRelation.findMany({ where: { projectId, toTicketId: row.id, kind: "depends_on" }, select: { need: true, from: { select: SUMMARY_SELECT } }, orderBy: { from: RELATED_ORDER }, take: RELATED_MAX + 1 })).map(
+      (await tx.ticketRelation.findMany({ where: { projectId, toTicketId: row.id, kind: "depends_on" }, select: { need: true, from: { select: SUMMARY_SELECT } }, orderBy: RELATION_ORDER("from"), take: RELATED_MAX + 1 })).map(
         (relation) => ({ ...relation.from, need: relation.need }),
       );
     // Cada lado já vem ordenado e com teto + 1: os primeiros da união estão entre eles, e o corte da união diz se havia mais.
-    const related = [...(await outgoing("related")), ...(await incoming("related"))].sort((a, b) => a.number - b.number);
+    const related = [...(await outgoing("related")), ...(await incoming("related"))].sort(compareTicketNumbers);
     const parts = {
       children: cut(children, RELATED_MAX),
       related: cut(related, RELATED_MAX),
@@ -232,16 +233,16 @@ export class ProjectQueryService {
     const statuses = (options.status ?? []).map((status) => ticketStatusSchema.parse(status));
     let under: string | null = null;
     if (options.under !== undefined) {
-      const start = await tx.ticket.findFirst({ where: { projectId, number: options.under }, select: { id: true } });
+      const start = await tx.ticket.findFirst({ where: { projectId, number: options.under.number, local: options.under.local }, select: { id: true } });
       if (!start) throw new NotFoundException("Ticket não encontrado.");
       under = start.id;
     }
     const rows = await tx.$queryRaw<Row[]>`
-      select id, number, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id as "parentId", agent_work_until as "agentWorkUntil", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate"
+      select id, number, local, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id as "parentId", agent_work_until as "agentWorkUntil", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate"
       from tickets
       where project_id = ${projectId}::uuid
         and (${statuses.length > 0 ? statuses : null}::text[] is null or status = any(${statuses.length > 0 ? statuses : null}::text[]))
-        and (${options.after ?? null}::int is null or number > ${options.after ?? null}::int)
+        and (${options.after?.number ?? null}::int is null or (local, number) > (${options.after?.local ?? false}::boolean, ${options.after?.number ?? null}::int))
         and (${options.assignedTo ?? null}::uuid is null or id in (select ticket_id from ticket_assignees where person_id = ${options.assignedTo ?? null}::uuid))
         and (${under}::uuid is null or id in (
           with recursive down as (
@@ -253,14 +254,14 @@ export class ProjectQueryService {
           )
           select id from down
         ))
-      order by number asc
+      order by local asc, number asc
       limit ${limit + 1}::int`;
     const page = cut(rows, limit);
     const ideas = await this.annexOf(tx, scopeOf(project), page.rows.map((row) => row.id));
     return parseOutput(queryTicketPageSchema, {
       tickets: page.rows.map((row) => this.summary(project.key, row, ideas)),
       truncated: page.truncated,
-      after: page.truncated ? (page.rows.at(-1)?.number ?? null) : null,
+      after: page.truncated ? ((last) => (last ? { number: last.number, local: last.local } : null))(page.rows.at(-1)) : null,
     });
   }
 
@@ -282,8 +283,8 @@ export class ProjectQueryService {
       )
       select status, idea_stage, inside, count(*) as n from down group by status, idea_stage, inside`;
     const top = await tx.$queryRaw<Row[]>`
-      select id, number, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id as "parentId", agent_work_until as "agentWorkUntil", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate"
-      from tickets where project_id = ${projectId}::uuid and parent_id is null order by number asc limit ${RELATED_MAX + 1}::int`;
+      select id, number, local, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id as "parentId", agent_work_until as "agentWorkUntil", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate"
+      from tickets where project_id = ${projectId}::uuid and parent_id is null order by local asc, number asc limit ${RELATED_MAX + 1}::int`;
     const byStatus: Record<TicketStatus, number> = { todo: 0, in_progress: 0, in_review: 0, done: 0, cancelled: 0 };
     const ideaCounts = { new: 0, refining: 0, ready: 0, discarded: 0 };
     let work = 0;
@@ -314,12 +315,12 @@ export class ProjectQueryService {
    * (os tickets do projeto com 601 caracteres de descrição, as pessoas e as etiquetas), a mesma leitura que a lista do mapa faz; nenhuma consulta
    * por ticket e nenhuma outra. O que sai é cortado em `limit` depois de ordenado.
    */
-  async workQueue(tx: TenantClient, principal: Principal, projectId: string, options: { under?: number; limit?: number } = {}): Promise<QueryWorkQueue> {
+  async workQueue(tx: TenantClient, principal: Principal, projectId: string, options: { under?: TicketNumber; limit?: number } = {}): Promise<QueryWorkQueue> {
     const project = await this.requireProject(tx, principal, projectId);
     const rows = await readSummaryRows(tx, projectId);
     let scopeId: string | null = null;
     if (options.under !== undefined) {
-      const found = rows.find((row) => row.number === options.under);
+      const found = rows.find((row) => row.number === options.under?.number && row.local === options.under.local);
       if (!found) throw new NotFoundException("Ticket não encontrado.");
       scopeId = found.id;
     }
@@ -330,6 +331,7 @@ export class ProjectQueryService {
       projectId: row.projectId,
       parentId: row.parentId,
       number: row.number,
+      local: row.local,
       status: ticketStatusSchema.parse(row.status),
       priority: row.priority ?? 0,
       assigneeIds: row.assignees.map((assignee) => assignee.personId),
@@ -349,18 +351,19 @@ export class ProjectQueryService {
       const row = byId.get(id) as (typeof rows)[number];
       const path: { key: string; title: string }[] = [];
       for (let up = row.parentId === null ? undefined : byId.get(row.parentId); up && path.length < MAX_TREE_DEPTH; up = up.parentId === null ? undefined : byId.get(up.parentId)) {
-        path.unshift({ key: `${project.key}-${up.number}`, title: up.title });
+        path.unshift({ key: formatTicketKey(project.key, up), title: up.title });
       }
       const idea = ideas.get(id) ?? null;
       return {
         id,
-        key: `${project.key}-${row.number}`,
+        key: formatTicketKey(project.key, row),
         number: row.number,
+        local: row.local,
         title: row.title,
         descriptionExcerpt: descriptionExcerpt(row.description),
         status: ticketStatusSchema.parse(row.status),
         parentId: row.parentId,
-        idea: idea === null ? null : idea.root ? { kind: "root", stage: idea.stage } : { kind: "inside", rootNumber: byId.get(idea.rootId)?.number ?? 0 },
+        idea: idea === null ? null : idea.root ? { kind: "root", stage: idea.stage } : { kind: "inside", rootNumber: byId.get(idea.rootId)?.number ?? 0, rootLocal: byId.get(idea.rootId)?.local ?? false },
         agentWork: null,
         priority: row.priority ?? 0,
         effectivePriority: effective.get(id)?.value ?? 0,
@@ -393,14 +396,14 @@ export class ProjectQueryService {
     if (parentId === null) return [];
     return tx.$queryRaw<Row[]>`
       with recursive up as (
-        select org_id, project_id, id, number, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id, priority, due_date, 1 as depth
+        select org_id, project_id, id, number, local, title, left(description, ${EXCERPT_SOURCE_LENGTH}::int) as description, status, parent_id, priority, due_date, 1 as depth
         from tickets where org_id = ${scope.orgId} and project_id = ${scope.projectId}::uuid and id = ${parentId}::uuid
         union all
-        select t.org_id, t.project_id, t.id, t.number, t.title, left(t.description, ${EXCERPT_SOURCE_LENGTH}::int), t.status, t.parent_id, t.priority, t.due_date, up.depth + 1
+        select t.org_id, t.project_id, t.id, t.number, t.local, t.title, left(t.description, ${EXCERPT_SOURCE_LENGTH}::int), t.status, t.parent_id, t.priority, t.due_date, up.depth + 1
         from tickets t join up on t.org_id = up.org_id and t.project_id = up.project_id and t.id = up.parent_id
         where up.depth < ${MAX_TREE_DEPTH}::int
       )
-      select id, number, title, description, status, parent_id as "parentId", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate" from up order by depth desc`;
+      select id, number, local, title, description, status, parent_id as "parentId", priority, to_char(due_date, 'YYYY-MM-DD') as "dueDate" from up order by depth desc`;
   }
 
   private summary(projectKey: string, row: Row, annex: Annex): QueryTicketSummary {
@@ -418,8 +421,9 @@ export class ProjectQueryService {
       earlyStart: annex.ideas.has(row.id) ? null : (annex.early.get(row.id)?.early ?? null),
       earlyStartVetoed: annex.early.get(row.id)?.vetoed ?? false,
       id: row.id,
-      key: `${projectKey}-${row.number}`,
+      key: formatTicketKey(projectKey, row),
       number: row.number,
+      local: row.local,
       title: row.title,
       descriptionExcerpt: descriptionExcerpt(row.description),
       status: ticketStatusSchema.parse(row.status),

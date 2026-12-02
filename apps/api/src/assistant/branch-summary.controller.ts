@@ -24,6 +24,7 @@ import type { GroupTextResponse } from "./branch-summary.schema.js";
 import { branchTexts } from "./branch-text.js";
 import { loadBranchSubtree } from "./branch-tree.js";
 import { AssistantGate } from "./assistant-gate.js";
+import { formatTicketKey } from "@treepm/domain";
 
 /**
  * O texto do agrupador ("O que entra aqui", ADR 0033, 0052): ler, escrever a nota à mão e (sem efeito) pedir que reescreva.
@@ -58,7 +59,7 @@ export class BranchSummaryController {
   ): Promise<GroupTextResponse> {
     await this.gate.openIn(tx, principal);
     const { project, ticket } = await this.requireEditableParent(tx, principal, id);
-    await this.store(tx, principal, { projectId: project.id, ticketId: id, key: `${project.key}-${ticket.number}`, text: body.text });
+    await this.store(tx, principal, { projectId: project.id, ticketId: id, key: formatTicketKey(project.key, ticket), text: body.text });
     return this.view(tx, id);
   }
 

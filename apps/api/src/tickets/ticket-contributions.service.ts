@@ -8,10 +8,11 @@ import { readContributions } from "./ticket-contributions.read.js";
 import type { Contribution } from "./tickets.schema.js";
 import { TicketsService } from "./tickets.service.js";
 import type { ProjectRow } from "./tickets.service.js";
+import { formatTicketKey } from "@treepm/domain";
 
 type Located = {
   project: ProjectRow;
-  ticket: { id: string; number: number };
+  ticket: { id: string; number: number; local: boolean };
   contribution: { id: string; areaId: string; text: string; status: string };
 };
 
@@ -46,7 +47,7 @@ export class TicketContributionsService {
       kind: "ticket.contribution_added",
       subjectType: "ticket",
       subjectId: ticketId,
-      payload: { key: `${project.key}-${ticket.number}`, contributionId: row.id, areaId },
+      payload: { key: formatTicketKey(project.key, ticket), contributionId: row.id, areaId },
     });
     return this.one(tx, ticketId, row.id);
   }
@@ -73,7 +74,7 @@ export class TicketContributionsService {
         kind: "ticket.contribution_updated",
         subjectType: "ticket",
         subjectId: ticket.id,
-        payload: { key: `${project.key}-${ticket.number}`, contributionId: id, areaId: contribution.areaId, fields, ...payload },
+        payload: { key: formatTicketKey(project.key, ticket), contributionId: id, areaId: contribution.areaId, fields, ...payload },
       });
     }
     return this.one(tx, ticket.id, id);
@@ -94,7 +95,7 @@ export class TicketContributionsService {
       kind: "ticket.contribution_removed",
       subjectType: "ticket",
       subjectId: ticket.id,
-      payload: { key: `${project.key}-${ticket.number}`, contributionId: id, areaId: contribution.areaId, areaName: area?.name ?? null, commentsKept },
+      payload: { key: formatTicketKey(project.key, ticket), contributionId: id, areaId: contribution.areaId, areaName: area?.name ?? null, commentsKept },
     });
   }
 
@@ -112,7 +113,7 @@ export class TicketContributionsService {
         kind: "ticket.contribution_person_added",
         subjectType: "ticket",
         subjectId: ticket.id,
-        payload: { key: `${project.key}-${ticket.number}`, contributionId: id, areaId: contribution.areaId, personId },
+        payload: { key: formatTicketKey(project.key, ticket), contributionId: id, areaId: contribution.areaId, personId },
       });
     }
     return this.one(tx, ticket.id, id);
@@ -128,7 +129,7 @@ export class TicketContributionsService {
       kind: "ticket.contribution_person_removed",
       subjectType: "ticket",
       subjectId: ticket.id,
-      payload: { key: `${project.key}-${ticket.number}`, contributionId: id, areaId: contribution.areaId, personId },
+      payload: { key: formatTicketKey(project.key, ticket), contributionId: id, areaId: contribution.areaId, personId },
     });
   }
 
@@ -140,7 +141,7 @@ export class TicketContributionsService {
 
   /** Inexistente, de outra organização (RLS) ou de projeto privado sem papel: todos viram o mesmo 404. */
   private async visibleTicket(tx: TenantClient, principal: Principal, id: string) {
-    const ticket = await tx.ticket.findFirst({ where: { id }, select: { id: true, projectId: true, number: true } });
+    const ticket = await tx.ticket.findFirst({ where: { id }, select: { id: true, projectId: true, number: true, local: true } });
     if (!ticket) throw new NotFoundException("Ticket não encontrado.");
     const project = await tx.project.findFirst({ where: { id: ticket.projectId } });
     if (!project || !this.authorization.canView(principal.actor, project)) throw new NotFoundException("Ticket não encontrado.");

@@ -192,7 +192,7 @@ export class CodeService {
     const now = new Date();
     const tickets = new Map<number, string>();
     if (branches.changed || pulls.changed) {
-      for (const ticket of await tx.ticket.findMany({ where: { orgId, projectId }, select: { id: true, number: true } })) tickets.set(ticket.number, ticket.id);
+      for (const ticket of await tx.ticket.findMany({ where: { orgId, projectId }, select: { id: true, number: true, local: true } })) tickets.set(ticket.number, ticket.id);
     }
     const idsFor = (...texts: string[]) => [...new Set(texts.flatMap((text) => ticketNumbersIn(text, project.key)))].sort((a, b) => a - b).flatMap((number) => tickets.get(number) ?? []);
 
@@ -286,8 +286,8 @@ export class CodeService {
     const project = await tx.project.findFirst({ where: { orgId, id: ticket.projectId } });
     if (!project || !this.authorization.canView(principal.actor, project)) throw new NotFoundException("Ticket não encontrado.");
 
-    const family = new Map<string, { id: string; number: number; title: string }>([[ticket.id, ticket]]);
-    const all = await tx.ticket.findMany({ where: { orgId, projectId: project.id }, select: { id: true, parentId: true, number: true, title: true } });
+    const family = new Map<string, { id: string; number: number; local: boolean; title: string }>([[ticket.id, ticket]]);
+    const all = await tx.ticket.findMany({ where: { orgId, projectId: project.id }, select: { id: true, parentId: true, number: true, local: true, title: true } });
     const children = new Map<string, typeof all>();
     for (const row of all) if (row.parentId) children.set(row.parentId, [...(children.get(row.parentId) ?? []), row]);
     const queue = [ticket.id];

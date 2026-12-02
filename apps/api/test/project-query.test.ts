@@ -148,7 +148,7 @@ describe("ticket", () => {
     const leaf = await ticket(OPEN(), 3, "Folha", { parent: mid, status: "in_progress", description: "d".repeat(900) });
     await ticket(OPEN(), 5, "Filho B", { parent: leaf, status: "done" });
     await ticket(OPEN(), 4, "Filho A", { parent: leaf });
-    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 3));
+    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 3, local: false }));
     expect(view).toMatchObject({ id: leaf, key: "OPEN-3", number: 3, title: "Folha", status: "in_progress", parentId: mid });
     expect(view.description).toBe("d".repeat(900));
     expect(view.descriptionExcerpt).toBe(`${"d".repeat(600)}…`);
@@ -160,7 +160,7 @@ describe("ticket", () => {
 
   it("has no parent and an empty path at the top", async () => {
     await ticket(OPEN(), 1, "Raiz");
-    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 1));
+    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }));
     expect(view.parent).toBeNull();
     expect(view.path).toEqual([]);
     expect(view.children).toEqual({ tickets: [], truncated: false });
@@ -181,13 +181,13 @@ describe("ticket", () => {
     await pair(5, 1);
     await pair(3, 4); // não envolve o 1
     await relate(OPEN(), 1, 3, "depends_on");
-    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 1));
+    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }));
     expect(nums(view.relations.related)).toEqual([2, 4, 5]);
     expect(view.relations.related.truncated).toBe(false);
     expect(nums(view.relations.dependsOn.outgoing)).toEqual([3]);
     expect(view.relations.related.tickets[0]).toMatchObject({ key: "OPEN-2", title: "T2", status: "todo" });
     // Do outro lado, o mesmo par aparece.
-    expect(nums((await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 4))).relations.related)).toEqual([1, 3]);
+    expect(nums((await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 4, local: false }))).relations.related)).toEqual([1, 3]);
   });
 
   it("caps the related list at 200, across both sides of the pairs, and says it was cut", async () => {
@@ -198,7 +198,7 @@ describe("ticket", () => {
       values.push(one < id ? `('${ORG}','${OPEN()}','${one}','${id}','related')` : `('${ORG}','${OPEN()}','${id}','${one}','related')`);
     }
     await pool.query(`insert into ticket_relations (org_id, project_id, from_ticket_id, to_ticket_id, kind) values ${values.join(",")}`);
-    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 1));
+    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }));
     expect(view.relations.related.tickets).toHaveLength(200);
     expect(view.relations.related.truncated).toBe(true);
     expect(nums(view.relations.related)).toEqual(Array.from({ length: 200 }, (_, i) => i + 2));
@@ -211,7 +211,7 @@ describe("ticket", () => {
     await relate(OPEN(), 1, 4, "depends_on"); // 1 depende de 4
     await relate(OPEN(), 5, 1, "depends_on"); // 5 depende de 1
     await relate(OPEN(), 4, 3, "mentions"); // não envolve o 1
-    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 1));
+    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }));
     const n = (list: { tickets: readonly { number: number }[] }) => nums(list);
     expect(n(view.relations.mentions.outgoing)).toEqual([2]);
     expect(n(view.relations.mentions.incoming)).toEqual([3]);
@@ -229,7 +229,7 @@ describe("ticket", () => {
     }
     await ticket(OPEN(), 300, "Outro", { parent: root });
     await pool.query(`insert into ticket_relations (org_id, project_id, from_ticket_id, to_ticket_id, kind) values ${values.join(",")}`);
-    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 1));
+    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }));
     expect(view.children.tickets).toHaveLength(200);
     expect(view.children.truncated).toBe(true);
     expect(view.children.tickets[0]?.number).toBe(2);
@@ -241,7 +241,7 @@ describe("ticket", () => {
   it("is exactly 200 children without truncation", async () => {
     const root = await ticket(OPEN(), 1, "Raiz");
     for (let n = 2; n <= 201; n += 1) await ticket(OPEN(), n, `Filho ${n}`, { parent: root });
-    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 1));
+    const view = await as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }));
     expect(view.children.tickets).toHaveLength(200);
     expect(view.children.truncated).toBe(false);
   });
@@ -249,15 +249,15 @@ describe("ticket", () => {
   it("answers not found for a missing number, and for the number of another project", async () => {
     await ticket(OPEN(), 1, "A");
     await ticket(world.projects.priv, 9, "Só no privado");
-    await expect(as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 99))).rejects.toMatchObject({ status: 404 });
-    await expect(as("reader", (tx, p) => service.ticket(tx, p, OPEN(), 9))).rejects.toMatchObject({ status: 404 });
+    await expect(as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 99, local: false }))).rejects.toMatchObject({ status: 404 });
+    await expect(as("reader", (tx, p) => service.ticket(tx, p, OPEN(), { number: 9, local: false }))).rejects.toMatchObject({ status: 404 });
   });
 
   it("does not show a related ticket of another project", async () => {
     // As chaves estrangeiras compostas já impedem a ligação entre projetos; o número de outro projeto não vaza por busca.
     await ticket(OPEN(), 1, "A");
     await ticket(world.projects.priv, 1, "Do privado");
-    const view = await as("admin", (tx, p) => service.ticket(tx, p, OPEN(), 1));
+    const view = await as("admin", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }));
     expect(view.title).toBe("A");
   });
 });
@@ -293,9 +293,9 @@ describe("list", () => {
     expect(nums(first)).toEqual([1, 2, 3]);
     expect(first.truncated).toBe(true);
     expect(first.after).toBe(3);
-    const second = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 3, after: first.after ?? 0 }));
+    const second = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 3, after: first.after ?? { number: 0, local: false } }));
     expect(nums(second)).toEqual([4, 5, 6]);
-    const last = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 3, after: second.after ?? 0 }));
+    const last = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 3, after: second.after ?? { number: 0, local: false } }));
     expect(nums(last)).toEqual([7]);
     expect(last.truncated).toBe(false);
     expect(last.after).toBeNull();
@@ -311,7 +311,7 @@ describe("list", () => {
     const huge = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 10_000 }));
     expect(huge.tickets).toHaveLength(200);
     expect(huge.after).toBe(200);
-    const exact = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 200, after: 5 }));
+    const exact = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { limit: 200, after: { number: 5, local: false } }));
     expect(exact.tickets).toHaveLength(200);
     expect(exact.truncated).toBe(false);
   });
@@ -324,9 +324,9 @@ describe("list", () => {
     await ticket(OPEN(), 5, "Irmão da raiz");
     const c = await ticket(OPEN(), 6, "Outro filho da raiz", { parent: root });
     await ticket(OPEN(), 7, "Neto pelo outro", { parent: c });
-    expect(nums(await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: 1 })))).toEqual([2, 3, 4, 6, 7]);
-    expect(nums(await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: 2 })))).toEqual([3, 4]);
-    expect(nums(await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: 4 })))).toEqual([]);
+    expect(nums(await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: { number: 1, local: false } })))).toEqual([2, 3, 4, 6, 7]);
+    expect(nums(await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: { number: 2, local: false } })))).toEqual([3, 4]);
+    expect(nums(await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: { number: 4, local: false } })))).toEqual([]);
   });
 
   it("under combines with status and paging", async () => {
@@ -335,18 +335,18 @@ describe("list", () => {
     await ticket(OPEN(), 3, "B", { parent: a, status: "done" });
     await ticket(OPEN(), 4, "C", { parent: a });
     await ticket(OPEN(), 5, "D", { parent: root, status: "done" });
-    const page = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: 1, status: ["done"], limit: 2 }));
+    const page = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: { number: 1, local: false }, status: ["done"], limit: 2 }));
     expect(nums(page)).toEqual([2, 3]);
     expect(page.truncated).toBe(true);
-    const next = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: 1, status: ["done"], limit: 2, after: page.after ?? 0 }));
+    const next = await as("reader", (tx, p) => service.list(tx, p, OPEN(), { under: { number: 1, local: false }, status: ["done"], limit: 2, after: page.after ?? undefined }));
     expect(nums(next)).toEqual([5]);
   });
 
   it("under a ticket that does not exist, or of another project, is not found", async () => {
     await ticket(OPEN(), 1, "A");
     await ticket(world.projects.priv, 9, "Do privado");
-    await expect(as("admin", (tx, p) => service.list(tx, p, OPEN(), { under: 99 }))).rejects.toMatchObject({ status: 404 });
-    await expect(as("admin", (tx, p) => service.list(tx, p, OPEN(), { under: 9 }))).rejects.toMatchObject({ status: 404 });
+    await expect(as("admin", (tx, p) => service.list(tx, p, OPEN(), { under: { number: 99, local: false } }))).rejects.toMatchObject({ status: 404 });
+    await expect(as("admin", (tx, p) => service.list(tx, p, OPEN(), { under: { number: 9, local: false } }))).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -400,7 +400,7 @@ describe("overview", () => {
 describe("permission and isolation", () => {
   const all = (who: Who, projectId: string) => [
     () => as(who, (tx, p) => service.search(tx, p, projectId, "x")),
-    () => as(who, (tx, p) => service.ticket(tx, p, projectId, 1)),
+    () => as(who, (tx, p) => service.ticket(tx, p, projectId, { number: 1, local: false })),
     () => as(who, (tx, p) => service.list(tx, p, projectId)),
     () => as(who, (tx, p) => service.overview(tx, p, projectId)),
   ];
@@ -416,7 +416,7 @@ describe("permission and isolation", () => {
   it("a member of a private project reads it; an organization admin too", async () => {
     await ticket(world.projects.priv, 1, "Segredo");
     for (const who of ["reader", "contributor", "manager", "admin"] as const) {
-      expect((await as(who, (tx, p) => service.ticket(tx, p, world.projects.priv, 1))).title).toBe("Segredo");
+      expect((await as(who, (tx, p) => service.ticket(tx, p, world.projects.priv, { number: 1, local: false }))).title).toBe("Segredo");
     }
   });
 
@@ -432,14 +432,14 @@ describe("permission and isolation", () => {
     for (const call of all("admin", world.other.project)) await expect(call()).rejects.toMatchObject({ status: 404, message: "Projeto não encontrado." });
     // E o inverso: o admin de B não enxerga o projeto aberto de A.
     await ticket(OPEN(), 1, "De A");
-    await expect(as("admin", (tx, p) => service.ticket(tx, p, OPEN(), 1), OTHER_ORG)).rejects.toMatchObject({ status: 404 });
+    await expect(as("admin", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }), OTHER_ORG)).rejects.toMatchObject({ status: 404 });
   });
 
   it("the same ticket numbers in two projects never mix", async () => {
     await ticket(OPEN(), 1, "Do aberto");
     await ticket(world.projects.priv, 1, "Do privado");
-    expect((await as("admin", (tx, p) => service.ticket(tx, p, OPEN(), 1))).title).toBe("Do aberto");
-    expect((await as("admin", (tx, p) => service.ticket(tx, p, world.projects.priv, 1))).title).toBe("Do privado");
+    expect((await as("admin", (tx, p) => service.ticket(tx, p, OPEN(), { number: 1, local: false }))).title).toBe("Do aberto");
+    expect((await as("admin", (tx, p) => service.ticket(tx, p, world.projects.priv, { number: 1, local: false }))).title).toBe("Do privado");
     expect(nums(await as("admin", (tx, p) => service.search(tx, p, OPEN(), "privado")))).toEqual([]);
   });
 });
@@ -461,8 +461,8 @@ describe("only reads", () => {
     const before = await snapshot();
     await as("contributor", async (tx, p) => {
       await service.search(tx, p, OPEN(), "raiz");
-      await service.ticket(tx, p, OPEN(), 1);
-      await service.list(tx, p, OPEN(), { under: 1 });
+      await service.ticket(tx, p, OPEN(), { number: 1, local: false });
+      await service.list(tx, p, OPEN(), { under: { number: 1, local: false } });
       await service.overview(tx, p, OPEN());
     });
     expect(await snapshot()).toEqual(before);
@@ -501,8 +501,8 @@ describe("cost", () => {
   const measure = () =>
     Promise.all([
       operations((tx, p) => service.search(tx, p, OPEN(), "item")),
-      operations((tx, p) => service.ticket(tx, p, OPEN(), 5)),
-      operations((tx, p) => service.list(tx, p, OPEN(), { under: 1, status: ["todo"] })),
+      operations((tx, p) => service.ticket(tx, p, OPEN(), { number: 5, local: false })),
+      operations((tx, p) => service.list(tx, p, OPEN(), { under: { number: 1, local: false }, status: ["todo"] })),
       operations((tx, p) => service.overview(tx, p, OPEN())),
     ]);
 
@@ -527,8 +527,8 @@ describe("no person data", () => {
     await pool.query("insert into ticket_assignees (org_id, ticket_id, person_id) values ($1,$2,$3)", [ORG, root, world.people.manager]);
     const outputs = await as("admin", async (tx, p) => [
       await service.search(tx, p, OPEN(), "raiz"),
-      await service.ticket(tx, p, OPEN(), 1),
-      await service.ticket(tx, p, OPEN(), 2),
+      await service.ticket(tx, p, OPEN(), { number: 1, local: false }),
+      await service.ticket(tx, p, OPEN(), { number: 2, local: false }),
       await service.list(tx, p, OPEN()),
       await service.overview(tx, p, OPEN()),
     ]);

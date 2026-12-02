@@ -1,6 +1,6 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { isValidDueDate } from "@treepm/domain";
+import { isValidDueDate, formatTicketKey } from "@treepm/domain";
 import { z } from "zod";
 import type { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
@@ -14,6 +14,7 @@ import type { RunInTenant, ToolContext } from "./mcp-tools.js";
 import { cleanMentions, countFitting, fitPage, labelOut, shrinkItem } from "./mcp-text.js";
 import type { CleanText } from "./mcp-text.js";
 import { PERSON_NAME_SELECT, mcpLinearAuthorRef, mcpPersonRef } from "./person-name.js";
+import type { TicketNumber } from "@treepm/domain";
 
 /**
  * Comentários, histórico e conversas pelo MCP (ADR 0062, seção 4, fatia 3). Só leitura e só com o alcance "pessoas e conversas" efetivo.
@@ -266,6 +267,7 @@ export const HISTORY_FIELDS: FieldsOf = {
   impediment_cleared: (entry) => ({ automatic: entry.automatic === true }),
   // A marca de adiantável (ADR 0073): só o fato e, ao sair, por quê; o motivo não está no histórico.
   early_start_marked: () => ({}),
+  made_local: () => ({}),
   early_start_cleared: (entry) => ({ cause: entry.cause, automatic: entry.automatic === true }),
   dependency_removed: (entry, c) => ({ ticket: c.ticket(entry.ticket) }),
   related_removed: (entry, c) => ({ ticket: c.ticket(entry.ticket) }),
@@ -314,7 +316,7 @@ export class PeopleReadTools {
     private readonly run: RunInTenant,
     private readonly services: PeopleReadServices,
     private readonly context: ToolContext,
-    private readonly ticketNumber: (key: string) => number,
+    private readonly ticketNumber: (key: string) => TicketNumber,
   ) {}
 
   private get principal(): Principal {
@@ -322,20 +324,20 @@ export class PeopleReadTools {
   }
 
   /** O ticket e o projeto, só se a pessoa enxerga o projeto (como a tela): o resto é "não existe". */
-  private async ticketOf(tx: TenantClient, number: number): Promise<{ project: NonNullable<Awaited<ReturnType<TenantClient["project"]["findFirst"]>>>; ticket: { id: string; createdByPersonId: string; createdAt: Date } }> {
-    const missing = new ToolInputError(`Ticket ${this.context.project.key}-${number} does not exist in this project.`);
+  private async ticketOf(tx: TenantClient, ref: TicketNumber): Promise<{ project: NonNullable<Awaited<ReturnType<TenantClient["project"]["findFirst"]>>>; ticket: { id: string; createdByPersonId: string; createdAt: Date } }> {
+    const missing = new ToolInputError(`Ticket ${formatTicketKey(this.context.project.key, ref)} does not exist in this project.`);
     const project = await tx.project.findFirst({ where: { id: this.context.project.id } });
     if (!project || !this.services.authorization.canView(this.principal.actor, project)) throw missing;
-    const ticket = await tx.ticket.findFirst({ where: { projectId: project.id, number }, select: { id: true, createdByPersonId: true, createdAt: true } });
+    const ticket = await tx.ticket.findFirst({ where: { projectId: project.id, number: ref.number, local: ref.local }, select: { id: true, createdByPersonId: true, createdAt: true } });
     if (!ticket) throw missing;
     return { project, ticket };
   }
 
   async listComments(input: z.infer<typeof listCommentsInput>): Promise<z.infer<typeof listCommentsOutput>> {
-    const number = this.ticketNumber(input.key);
+    const ref = this.ticketNumber(input.key);
     const limit = input.limit ?? 25;
     return this.run(this.principal, async (tx) => {
-      const { ticket } = await this.ticketOf(tx, number);
+      const { ticket } = await this.ticketOf(tx, ref);
       const after = input.after === undefined ? null : decode(input.after, commentCursor);
       if (after !== null && after.t !== ticket.id) throw invalidCursor();
       const keyset = after ? [{ OR: [{ createdAt: { gt: new Date(after.a) } }, { createdAt: new Date(after.a), id: { gt: after.i } }] }] : [];
@@ -364,9 +366,9 @@ export class PeopleReadTools {
   }
 
   async getTicketHistory(input: z.infer<typeof getTicketHistoryInput>): Promise<z.infer<typeof getTicketHistoryOutput>> {
-    const number = this.ticketNumber(input.key);
+    const ref = this.ticketNumber(input.key);
     return this.run(this.principal, async (tx) => {
-      const { project, ticket } = await this.ticketOf(tx, number);
+      const { project, ticket } = await this.ticketOf(tx, ref);
       const cursor = input.after === undefined ? null : decode(input.after, historyCursor);
       if (cursor !== null && cursor.t !== ticket.id) throw invalidCursor();
       const viewer = { personId: this.principal.person.id, actor: this.principal.actor };

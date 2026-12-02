@@ -6,7 +6,7 @@ import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
 import type { ProjectRow } from "../tickets/tickets.service.js";
 
-type Ticket = { id: string; projectId: string; number: number; title: string; description: string; status: string; parentId: string | null };
+type Ticket = { id: string; projectId: string; number: number; local: boolean; title: string; description: string; status: string; parentId: string | null };
 export type Visible = { project: ProjectRow; ticket: Ticket };
 
 export type ConversationRow = {
@@ -55,7 +55,7 @@ export class ConversationAccess {
   async visible(tx: TenantClient, principal: Principal, ticketId: string): Promise<Visible> {
     const ticket = await tx.ticket.findFirst({
       where: { id: ticketId },
-      select: { id: true, projectId: true, number: true, title: true, description: true, status: true, parentId: true },
+      select: { id: true, projectId: true, number: true, local: true, title: true, description: true, status: true, parentId: true },
     });
     const project = ticket ? await tx.project.findFirst({ where: { id: ticket.projectId } }) : null;
     if (!ticket || !project || !this.authorization.canView(principal.actor, project)) throw new NotFoundException("Ticket não encontrado.");

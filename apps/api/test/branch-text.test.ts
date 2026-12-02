@@ -3,7 +3,7 @@ import { BRANCH_DESCENDANTS_MAX_CHARS, BRANCH_TEXT_MAX_CHARS, branchTexts } from
 import type { BranchNode } from "../src/assistant/branch-text.js";
 
 let counter = 0;
-const node = (id: string, parentId: string | null, title: string, extra: Partial<BranchNode> = {}): BranchNode => ({
+const node = (id: string, parentId: string | null, title: string, extra: Partial<BranchNode> = {}): BranchNode => ({ local: false,
   id,
   parentId,
   number: ++counter,

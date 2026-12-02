@@ -52,7 +52,7 @@ export type PlacementRun = {
  */
 export async function runPlacement(service: PlacementService, input: PlacementRunInput): Promise<PlacementRun> {
   const { snapshot, timeouts } = input;
-  const nodes = new Map<string, QuestionNode>(snapshot.tickets.map((t) => [t.id, { id: t.id, parentId: t.parentId, number: t.number, title: t.title }]));
+  const nodes = new Map<string, QuestionNode>(snapshot.tickets.map((t) => [t.id, { id: t.id, parentId: t.parentId, number: t.number, local: t.local, title: t.title }]));
   const startedAt = Date.now();
   const relatedAbort = new AbortController();
   const [descent, found] = await Promise.all([

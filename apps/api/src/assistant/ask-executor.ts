@@ -1,6 +1,6 @@
 import { NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import type { TicketStatus } from "@treepm/domain";
+import type { TicketNumber, TicketStatus } from "@treepm/domain";
 import type { TenantRunner } from "../db/own-transactions.js";
 import type { ProjectQueryService } from "../query/project-query.service.js";
 import type { QueryDependencyList, QueryOverview, QueryTicket, QueryTicketList, QueryTicketPage, QueryTicketSummary } from "../query/query.schema.js";
@@ -11,9 +11,9 @@ export class ToolInputError extends Error {}
 /** Como um projeto aparece ao modelo: a chave de cada ticket (`TREEPM-88`) e o caminho de volta, do que o modelo escreve para o número. */
 export interface Labeler {
   /** A chave do ticket de número `number` neste projeto. */
-  label(number: number): string;
+  label(ref: TicketNumber): string;
   /** O número de uma chave exata deste projeto; qualquer outra coisa → `null`. */
-  parse(text: string): number | null;
+  parse(text: string): TicketNumber | null;
   /** O formato, para a mensagem de erro (`TREEPM-88`). */
   readonly example: string;
 }
@@ -62,14 +62,14 @@ export class ProjectToolExecutor {
           return this.briefList(tx, found);
         });
       case "read_ticket": {
-        const number = this.number(args["ticket"] as string);
-        return this.tenant.run(async (tx, principal) => this.reduceTicket(tx, await this.found(number, () => this.query.ticket(tx, principal, this.projectId, number))));
+        const ref = this.ref(args["ticket"] as string);
+        return this.tenant.run(async (tx, principal) => this.reduceTicket(tx, await this.found(ref, () => this.query.ticket(tx, principal, this.projectId, ref))));
       }
       case "list_tickets": {
-        const under = args["under"] === undefined ? undefined : this.number(args["under"] as string);
-        const after = args["after"] === undefined ? undefined : this.number(args["after"] as string);
+        const under = args["under"] === undefined ? undefined : this.ref(args["under"] as string);
+        const after = args["after"] === undefined ? undefined : this.ref(args["after"] as string);
         return this.tenant.run(async (tx, principal) => {
-          const page = await this.found(under ?? 0, () =>
+          const page = await this.found(under ?? { number: 0, local: false }, () =>
             this.query.list(tx, principal, this.projectId, {
               ...(args["status"] ? { status: args["status"] as TicketStatus[] } : {}),
               ...(under !== undefined ? { under } : {}),
@@ -86,18 +86,18 @@ export class ProjectToolExecutor {
     }
   }
 
-  private number(label: string): number {
-    const number = this.labeler.parse(label);
-    if (number === null) throw new ToolInputError(`Rótulo inválido: use o formato ${this.labeler.example}.`);
-    return number;
+  private ref(label: string): TicketNumber {
+    const ref = this.labeler.parse(label);
+    if (ref === null) throw new ToolInputError(`Rótulo inválido: use o formato ${this.labeler.example}.`);
+    return ref;
   }
 
   /** Ticket inexistente no projeto é erro do modelo; projeto que sumiu ou ficou invisível (outra mensagem) sobe como 404. */
-  private async found<T>(number: number, read: () => Promise<T>): Promise<T> {
+  private async found<T>(ref: TicketNumber, read: () => Promise<T>): Promise<T> {
     try {
       return await read();
     } catch (error) {
-      if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${this.labeler.label(number)} não existe neste projeto.`);
+      if (error instanceof NotFoundException && error.message === "Ticket não encontrado.") throw new ToolInputError(`Ticket ${this.labeler.label(ref)} não existe neste projeto.`);
       throw error;
     }
   }
@@ -108,25 +108,25 @@ export class ProjectToolExecutor {
   }
 
   /** Número do pai de cada resumo: os que já estão no resultado, mais uma consulta para os que faltam. */
-  private async numbersById(tx: TenantClient, summaries: readonly QueryTicketSummary[]): Promise<Map<string, number>> {
-    const byId = new Map(summaries.map((summary) => [summary.id, summary.number]));
+  private async numbersById(tx: TenantClient, summaries: readonly QueryTicketSummary[]): Promise<Map<string, TicketNumber>> {
+    const byId = new Map<string, TicketNumber>(summaries.map((summary) => [summary.id, { number: summary.number, local: summary.local }]));
     const missing = [...new Set(summaries.map((summary) => summary.parentId).filter((id): id is string => id !== null && !byId.has(id)))];
     if (missing.length > 0) {
-      for (const row of await tx.ticket.findMany({ where: { projectId: this.projectId, id: { in: missing } }, select: { id: true, number: true } })) byId.set(row.id, row.number);
+      for (const row of await tx.ticket.findMany({ where: { projectId: this.projectId, id: { in: missing } }, select: { id: true, number: true, local: true } })) byId.set(row.id, { number: row.number, local: row.local });
     }
     return byId;
   }
 
-  private brief(summary: QueryTicketSummary, numbers: ReadonlyMap<string, number>): Brief {
+  private brief(summary: QueryTicketSummary, numbers: ReadonlyMap<string, TicketNumber>): Brief {
     const parent = summary.parentId === null ? undefined : numbers.get(summary.parentId);
     return {
-      label: this.labeler.label(summary.number),
+      label: this.labeler.label(summary),
       title: summary.title,
       excerpt: this.excerpt(summary.descriptionExcerpt),
       status: summary.status,
       parent: parent === undefined ? null : this.labeler.label(parent),
       // A marca de ideia (rótulo neutro, nunca chave nem id); o marcador de trabalho pela IA NÃO sai (ADR 0043).
-      idea: summary.idea === null ? null : summary.idea.kind === "root" ? { kind: "root", stage: summary.idea.stage } : { kind: "inside", root: this.labeler.label(summary.idea.rootNumber) },
+      idea: summary.idea === null ? null : summary.idea.kind === "root" ? { kind: "root", stage: summary.idea.stage } : { kind: "inside", root: this.labeler.label({ number: summary.idea.rootNumber, local: summary.idea.rootLocal }) },
     };
   }
 

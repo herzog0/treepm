@@ -12,7 +12,7 @@
  *   Mais abaixo: <títulos dos bisnetos em diante, num bloco só> (só se couber)
  *   … e mais N                               (só quando algum descendente ficou de fora)
  */
-import { descriptionExcerpt } from "@treepm/domain";
+import { descriptionExcerpt, compareTicketNumbers } from "@treepm/domain";
 
 /**
  * Teto, em caracteres, do texto INTEIRO de um candidato, na prioridade trecho curto da descrição → nota da pessoa →
@@ -32,6 +32,7 @@ export type BranchNode = {
   id: string;
   parentId: string | null;
   number: number;
+  local: boolean;
   title: string;
   description: string;
   /** `cancelled` não entra no texto (nem o que está dentro dele). */
@@ -45,7 +46,7 @@ export type BranchTexts = { textOf(id: string, descendantsScale?: number): strin
 export function branchTexts(tickets: readonly BranchNode[], notes: ReadonlyMap<string, string>): BranchTexts {
   const byId = new Map(tickets.map((ticket) => [ticket.id, ticket] as const));
   const childrenOf = new Map<string, BranchNode[]>();
-  for (const ticket of [...tickets].sort((a, b) => a.number - b.number || (a.id < b.id ? -1 : 1))) {
+  for (const ticket of [...tickets].sort((a, b) => compareTicketNumbers(a, b) || (a.id < b.id ? -1 : 1))) {
     if (ticket.status === "cancelled" || ticket.parentId === null || !byId.has(ticket.parentId)) continue;
     const list = childrenOf.get(ticket.parentId) ?? [];
     list.push(ticket);

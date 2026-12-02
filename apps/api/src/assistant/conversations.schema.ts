@@ -174,7 +174,7 @@ export const placementOutcomeSchema = z.object({
     .object({
       title: z.string(),
       description: z.string(),
-      tickets: z.array(z.object({ id: z.string(), number: z.number(), title: z.string() })).min(1),
+      tickets: z.array(z.object({ id: z.string(), number: z.number(), local: z.boolean(), title: z.string() })).min(1),
     })
     .nullable(),
   /** Tickets relacionados ao pedido (ADR 0052), do mais provável ao menos; sem as probabilidades. Vazio sem relacionado. */

@@ -1,24 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable, UnprocessableEntityException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import {
-  CHAT_ASSISTANT_PER_PERSON_PER_MINUTE,
-  CHAT_MAX_MENTIONS,
-  CHAT_THREAD_PER_PERSON_PER_MINUTE,
-  CONVERSATION_MAX_PARTICIPANTS,
-  assistantSpeaksIn,
-  canOpenThreadBelow,
-  chatTitleOf,
-  creationTitleOf,
-  hasForbiddenChatChars,
-  mentionsOpenThread,
-  newThreadParticipants,
-  participantCountAfter,
-  withoutPersonLinks,
-  withoutPersonLinksDeep,
-  shownTree,
-  trimChatHistory,
-} from "@treepm/domain";
+import { CHAT_ASSISTANT_PER_PERSON_PER_MINUTE, CHAT_MAX_MENTIONS, CHAT_THREAD_PER_PERSON_PER_MINUTE, CONVERSATION_MAX_PARTICIPANTS, assistantSpeaksIn, canOpenThreadBelow, chatTitleOf, creationTitleOf, hasForbiddenChatChars, mentionsOpenThread, newThreadParticipants, participantCountAfter, withoutPersonLinks, withoutPersonLinksDeep, shownTree, trimChatHistory, formatTicketKey, compareTicketNumbers } from "@treepm/domain";
 import type { Actor, ConversationNode } from "@treepm/domain";
 import { ACCESS_TOKEN_CLOCK } from "../access-tokens/clock.js";
 import type { AccessTokenClock } from "../access-tokens/clock.js";
@@ -180,13 +163,13 @@ export class ConversationService {
   private async ticketRefs(tx: TenantClient, ids: readonly string[]): Promise<Map<string, TicketRef>> {
     const wanted = [...new Set(ids)];
     if (wanted.length === 0) return new Map();
-    const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; title: string; status: string; key: string; archived: boolean; blocked: boolean }[]>`
+    const rows = await tx.$queryRaw<{ id: string; project_id: string; number: number; local: boolean; title: string; status: string; key: string; archived: boolean; blocked: boolean }[]>`
       select t.id, t.project_id, t.number, t.title, t.status, p.key, (p.archived_at is not null) as archived,
              -- Bloqueado (ADR 0068, seção 5): aberto com impedimento marcado, a mesma regra de isBlocked e de readSummaryRows. Só o fato: o motivo não é lido.
              (t.impediment_reason is not null and t.status not in ('done', 'cancelled')) as blocked
       from tickets t join projects p on p.org_id = t.org_id and p.id = t.project_id
       where t.id = any(${wanted}::uuid[])`;
-    return new Map(rows.map((r) => [r.id, { id: r.id, key: `${r.key}-${r.number}`, title: r.title, projectId: r.project_id, archived: r.archived, status: r.status, blocked: r.blocked }]));
+    return new Map(rows.map((r) => [r.id, { id: r.id, key: formatTicketKey(r.key, r), title: r.title, projectId: r.project_id, archived: r.archived, status: r.status, blocked: r.blocked }]));
   }
 
   /** Os participantes de cada conversa pedida, na ordem em que entraram. Só se chama com conversas que a pessoa lê. */
@@ -1349,14 +1332,14 @@ export class ConversationService {
           where up.depth < ${MAX_TREE_DEPTH}::int
         )
         select number, title from up where depth > 0 order by depth asc limit ${CHAT_CONTEXT_MAX_PATH}::int`,
-      tx.ticket.findMany({ where: { parentId: ticket.id, projectId: project.id }, orderBy: { number: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { number: true, title: true, status: true } }),
-      tx.ticketRelation.findMany({ where: { kind: "depends_on", fromTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, title: true, status: true } } } }),
-      tx.ticketRelation.findMany({ where: { kind: "depends_on", toTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, title: true, status: true } } } }),
+      tx.ticket.findMany({ where: { parentId: ticket.id, projectId: project.id }, orderBy: { number: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { number: true, local: true, title: true, status: true } }),
+      tx.ticketRelation.findMany({ where: { kind: "depends_on", fromTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, local: true, title: true, status: true } } } }),
+      tx.ticketRelation.findMany({ where: { kind: "depends_on", toTicketId: ticket.id }, orderBy: { createdAt: "asc" }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, local: true, title: true, status: true } } } }),
       // `related` é uma linha por par, com o menor id em `from`: o ticket pode estar de qualquer lado.
-      tx.ticketRelation.findMany({ where: { kind: "related", fromTicketId: ticket.id }, orderBy: { to: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, title: true, status: true } } } }),
-      tx.ticketRelation.findMany({ where: { kind: "related", toTicketId: ticket.id }, orderBy: { from: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, title: true, status: true } } } }),
+      tx.ticketRelation.findMany({ where: { kind: "related", fromTicketId: ticket.id }, orderBy: { to: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { to: { select: { number: true, local: true, title: true, status: true } } } }),
+      tx.ticketRelation.findMany({ where: { kind: "related", toTicketId: ticket.id }, orderBy: { from: { number: "asc" } }, take: CHAT_CONTEXT_MAX_RELATED, select: { from: { select: { number: true, local: true, title: true, status: true } } } }),
     ]);
-    const related = [...relatedFrom.map((r) => r.to), ...relatedTo.map((r) => r.from)].sort((a, b) => a.number - b.number).slice(0, CHAT_CONTEXT_MAX_RELATED);
+    const related = [...relatedFrom.map((r) => r.to), ...relatedTo.map((r) => r.from)].sort(compareTicketNumbers).slice(0, CHAT_CONTEXT_MAX_RELATED);
     return {
       key: key(ticket.number),
       title: ticket.title,

@@ -132,6 +132,7 @@ export function createProjectServer(
     server.registerTool("remove_dependency", { ...WRITE_TOOL_DEFINITIONS.remove_dependency, annotations: WRITE_ANNOTATIONS }, (input) => guarded("remove_dependency", () => writer.removeDependency(input)));
     server.registerTool("mark_impediment", { ...WRITE_TOOL_DEFINITIONS.mark_impediment, annotations: WRITE_ANNOTATIONS }, (input) => guarded("mark_impediment", () => writer.markImpediment(input)));
     server.registerTool("clear_impediment", { ...WRITE_TOOL_DEFINITIONS.clear_impediment, annotations: WRITE_ANNOTATIONS }, (input) => guarded("clear_impediment", () => writer.clearImpediment(input)));
+    server.registerTool("make_ticket_local", { ...WRITE_TOOL_DEFINITIONS.make_ticket_local, annotations: WRITE_ANNOTATIONS }, (input) => guarded("make_ticket_local", () => writer.makeTicketLocal(input)));
     server.registerTool("mark_early_start", { ...WRITE_TOOL_DEFINITIONS.mark_early_start, annotations: WRITE_ANNOTATIONS }, (input) => guarded("mark_early_start", () => writer.markEarlyStart(input)));
     server.registerTool("clear_early_start", { ...WRITE_TOOL_DEFINITIONS.clear_early_start, annotations: WRITE_ANNOTATIONS }, (input) => guarded("clear_early_start", () => writer.clearEarlyStart(input)));
     if (people) server.registerTool("set_ticket_assignees", { ...PEOPLE_WRITE_TOOL_DEFINITIONS.set_ticket_assignees, annotations: { ...WRITE_ANNOTATIONS, idempotentHint: true } }, (input) => guarded("set_ticket_assignees", () => writer.setTicketAssignees(input)));

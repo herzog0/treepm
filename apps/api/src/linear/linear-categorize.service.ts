@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { mentionsPersonRaw } from "@treepm/domain";
+import { mentionsPersonRaw, formatTicketKey } from "@treepm/domain";
 import { refuseWhileActingAs } from "../access/act-as.js";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
@@ -52,7 +52,7 @@ type RunRow = {
   finishedAt: Date | null;
 };
 type ItemRow = { id: string; ticketId: string; position: number; state: string; attempts: number; waits: number; parentBefore: string | null };
-type Candidate = { id: string; number: number; parentId: string | null };
+type Candidate = { id: string; number: number; local: boolean; parentId: string | null };
 /** Por que o passo não decidiu o candidato: `retryAfterSeconds` é o prazo pedido pelo provedor (limite de taxa). */
 type StepFailure = { code: "assistant_unavailable" | "assistant_rate_limited" | "step_failed"; retryAfterSeconds?: number };
 /** A decisão do passo: mover para um lugar, ficar onde está ou deixar "a conferir" (com o caminho sugerido, se houver). */
@@ -431,7 +431,7 @@ export class LinearCategorizeService {
 
   // ---- a conferir ----
 
-  private async toCheckRows(tx: TenantClient, orgId: string, projectId: string): Promise<{ ticket_id: string; number: number; title: string; suggested_path: string[] }[]> {
+  private async toCheckRows(tx: TenantClient, orgId: string, projectId: string): Promise<{ ticket_id: string; number: number; local: boolean; title: string; suggested_path: string[] }[]> {
     // Sai da lista quem a pessoa marcou como conferido e quem ela moveu depois (o pai deixou de ser o de quando foi decidido).
     return tx.$queryRaw`
       select i.ticket_id, t.number, t.title, i.suggested_path from external_categorize_items i join tickets t on t.org_id = i.org_id and t.id = i.ticket_id
@@ -449,7 +449,7 @@ export class LinearCategorizeService {
       return {
         items: rows.map((row) => ({
           ticketId: row.ticket_id,
-          key: `${project.key}-${row.number}`,
+          key: formatTicketKey(project.key, row),
           title: row.title,
           suggestedPath: row.suggested_path.flatMap((id) => (titles.has(id) ? [{ id, title: titles.get(id) as string }] : [])),
         })),

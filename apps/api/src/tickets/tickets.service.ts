@@ -2,8 +2,8 @@ import { lockProjectStructure } from "./structure-lock.js";
 import { ConflictException, Inject, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
 import type { z } from "zod";
-import { agentWorkIsValid, canEditContributions, canEditTicket, canMoveIntoIdea, canTriageIdea, createsDependencyCycle, DependencyGraph, deriveParentStatuses, descriptionExcerpt, relatedPair, mentionsPersonRaw, ideaRootsOf, isFinished, mentionedKeys, parentWouldCreateCycle, safeLinearKey, safeLinearUrl, statusChangeAllowed } from "@treepm/domain";
-import type { Actor, DependencyNeed, IdeaStage, QueuePlace, TicketNode, TicketStatus, ticketProgress } from "@treepm/domain";
+import { agentWorkIsValid, canEditContributions, canEditTicket, canMoveIntoIdea, canTriageIdea, createsDependencyCycle, DependencyGraph, deriveParentStatuses, descriptionExcerpt, relatedPair, mentionsPersonRaw, ideaRootsOf, isFinished, mentionedKeys, parseTicketKey, ticketKeyNumberText, compareTicketNumbers, parentWouldCreateCycle, safeLinearKey, safeLinearUrl, statusChangeAllowed, formatTicketKey } from "@treepm/domain";
+import type { Actor, TicketNumber, DependencyNeed, IdeaStage, QueuePlace, TicketNode, TicketStatus, ticketProgress } from "@treepm/domain";
 import { buildActor } from "../access/actor.js";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
@@ -45,6 +45,7 @@ export type TicketRow = {
   id: string;
   projectId: string;
   number: number;
+  local: boolean;
   parentId: string | null;
   title: string;
   description: string;
@@ -81,7 +82,13 @@ export type TicketDetailRow = TicketRow & {
 /** Quanto a chave do projeto é seguida de "-" no texto: filtro grosso do banco; quem decide é `mentionedKeys`. */
 const MANY = 20;
 
-export type MentionSource = { id: string; number: number; description: string };
+/**
+ * De que série a reserva de número sai (ADR 0074): a do projeto (`auto`), a local (`local`, liga a série), a da origem (`origin`) ou um
+ * número da origem escolhido por quem cria (`{ number }`, só em projeto com série local).
+ */
+export type SeriesChoice = "auto" | "local" | "origin" | { readonly number: number };
+
+export type MentionSource = { id: string; number: number; local: boolean; description: string };
 export type MentionCounts = { created: number; removed: number };
 
 /** Janela em que o mesmo `requestId` do mesmo token vale como repetição (ADR 0043) e quantos tickets recentes o projeto olha. */
@@ -110,7 +117,7 @@ export function toNodes(rows: readonly { id: string; parentId: string | null; st
  */
 export function ideaViews(
   project: Pick<ProjectRow, "key">,
-  rows: readonly { id: string; number: number; parentId: string | null; status: string; ideaStage?: string | null }[],
+  rows: readonly { id: string; number: number; local: boolean; parentId: string | null; status: string; ideaStage?: string | null }[],
 ): Map<string, TicketIdea> {
   const nodes = toNodes(rows);
   const numberOf = new Map(rows.map((row) => [row.id, row.number] as const));
@@ -135,7 +142,8 @@ export function toSummary(project: Pick<ProjectRow, "key">, row: TicketRow, prog
     id: row.id,
     projectId: row.projectId,
     number: row.number,
-    key: `${project.key}-${row.number}`,
+    local: row.local,
+    key: formatTicketKey(project.key, row),
     parentId: row.parentId,
     title: row.title,
     descriptionExcerpt: descriptionExcerpt(row.description),
@@ -157,7 +165,7 @@ export function toSummary(project: Pick<ProjectRow, "key">, row: TicketRow, prog
 }
 
 /** O outro lado de uma ligação na página do ticket; `dueDate` como o Prisma lê (passa por `dueDateText`). */
-export type MentionedByRow = { number: number; id: string; title: string; status: string; dueDate?: Date | null };
+export type MentionedByRow = { number: number; local: boolean; id: string; title: string; status: string; dueDate?: Date | null };
 /** Uma ligação mostrada na página do ticket, com a marca de que veio do Linear (ADR 0061, fatia 3). */
 export type LinkRow = MentionedByRow & { fromLinear?: boolean };
 /** Uma dependência mostrada na página do ticket, com o tipo (ADR 0068). */
@@ -181,7 +189,7 @@ export function toDetail(project: Pick<ProjectRow, "key">, row: TicketDetailRow,
   impediment: ImpedimentView = null,
   early: { earlyStart: EarlyStartView; earlyStartVeto: EarlyStartVetoView } = { earlyStart: null, earlyStartVeto: null },
 ): TicketDetail {
-  const mention = (from: MentionedByRow) => ({ id: from.id, key: `${project.key}-${from.number}`, title: from.title, status: from.status, dueDate: dueDateText(from.dueDate) });
+  const mention = (from: MentionedByRow) => ({ id: from.id, key: formatTicketKey(project.key, from), title: from.title, status: from.status, dueDate: dueDateText(from.dueDate) });
   const link = (from: LinkRow) => ({ ...mention(from), fromLinear: from.fromLinear === true });
   const dependency = (from: DependencyRow) => ({ ...link(from), need: from.need });
   return parseOutput(ticketDetailSchema, {
@@ -204,7 +212,7 @@ export function toDetail(project: Pick<ProjectRow, "key">, row: TicketDetailRow,
 }
 
 /** Uma linha travada por `lockTicketSet`, como o banco a devolve. */
-export type AncestorRow = { id: string; parent_id: string | null; status: string; idea_stage: string | null; number: number };
+export type AncestorRow = { id: string; parent_id: string | null; status: string; idea_stage: string | null; number: number; local: boolean };
 
 /** Os ids da floresta `parents` (id → pai), do mais fundo para a raiz; na mesma profundidade, por id. */
 function deepestFirst(parents: ReadonlyMap<string, string | null>): string[] {
@@ -372,7 +380,7 @@ export class TicketsService {
         kind: "ticket.updated",
         subjectType: "ticket",
         subjectId: id,
-        payload: { key: `${project.key}-${ticket.number}`, fields, ...changes, ...(options.event ?? {}) },
+        payload: { key: formatTicketKey(project.key, ticket), fields, ...changes, ...(options.event ?? {}) },
       });
     }
     // A situação calculada (ADR 0068): o pai de agora (e o antigo, numa mudança de pai) e os ancestrais, até a raiz. Quem sai de
@@ -380,7 +388,7 @@ export class TicketsService {
     if (data.status !== undefined || data.parentId !== undefined) {
       const leftIdea = data.parentId !== undefined && ticket.ideaStage === null && parentIdea === null && (await this.ideaRootFor(tx, project, currentParent)) !== null;
       const starts = [finalParent, ...(data.parentId !== undefined ? [currentParent] : []), ...(leftIdea ? await this.subtreeParents(tx, project, id) : [])];
-      await this.deriveStatuses(tx, principal, project, starts, { causedBy: `${project.key}-${ticket.number}`, ...(options.event ?? {}) });
+      await this.deriveStatuses(tx, principal, project, starts, { causedBy: formatTicketKey(project.key, ticket), ...(options.event ?? {}) });
     }
     // Entrando numa ideia, o marcador acaba junto, com a subárvore.
     if (data.parentId !== undefined && parentIdea !== null) await this.agentWork.clearSubtree(tx, principal, project, id, "idea");
@@ -428,7 +436,7 @@ export class TicketsService {
   private async requireNoOpenDeliveryDependencies(tx: TenantClient, project: ProjectRow, id: string): Promise<void> {
     const open = await tx.ticketRelation.findMany({
       where: { fromTicketId: id, kind: "depends_on", need: "deliver", to: { status: { notIn: ["done", "cancelled"] } } },
-      select: { to: { select: { number: true } } },
+      select: { to: { select: { number: true, local: true } } },
     });
     if (open.length === 0) return;
     const keys = open.map((relation) => relation.to.number).sort((a, b) => a - b).map((number) => `${project.key}-${number}`);
@@ -449,7 +457,7 @@ export class TicketsService {
     if (!marked) return;
     const open = await tx.ticketRelation.findMany({
       where: { fromTicketId: id, kind: "depends_on", need: "start", to: { status: { notIn: ["done", "cancelled"] } } },
-      select: { to: { select: { number: true } } },
+      select: { to: { select: { number: true, local: true } } },
     });
     if (open.length === 0) return;
     const keys = open.map((relation) => relation.to.number).sort((a, b) => a - b).map((number) => `${project.key}-${number}`);
@@ -467,6 +475,41 @@ export class TicketsService {
    * veto é recusado (409 `early_start_vetoed`) e a marca de uma pessoa fica como está. Uma pessoa marcar desfaz o veto e fica com a
    * marca. Marcar de novo com o mesmo motivo não muda nada; com outro, troca. O evento não leva o motivo; o detalhe o mostra.
    */
+  /**
+   * Passa o ticket para a série local (ADR 0074, item 5): o próximo número local, o número antigo livre. O id não muda. Na mesma
+   * transação, a chave antiga vira a nova nas descrições do projeto e nas chaves guardadas como texto no histórico (o número vai ser
+   * reusado pela origem; comentários e conversas não se reescrevem). Recusa ticket já local e ticket ligado a um item da origem.
+   * Ordem das travas (ADR 0046): linhas de ticket (o próprio e os que citam a chave antiga) antes da linha do projeto.
+   */
+  async makeLocal(tx: TenantClient, principal: Principal, id: string): Promise<TicketNumber> {
+    const { project, ticket } = await this.findVisibleTicket(tx, principal.actor, id);
+    this.authorization.editTicket(principal.actor, project.id);
+    this.requireActive(project);
+    if (ticket.local) throw new ConflictException({ code: "ticket_already_local", message: "O ticket já está na série local." });
+    if ((await tx.externalItemRef.count({ where: { ticketId: id } })) > 0) {
+      throw new ConflictException({ code: "ticket_has_origin", message: "O ticket está ligado a um item da origem pela importação." });
+    }
+    const oldKey = formatTicketKey(project.key, ticket);
+    const citing = await tx.ticket.findMany({ where: { projectId: project.id, description: { contains: oldKey } }, select: { id: true, description: true } });
+    await this.lockTicketSet(tx, project, { ids: [id, ...citing.map((row) => row.id)] });
+    const reserved = await this.allocateNumbers(tx, project, 1, "local");
+    const made: TicketNumber = { number: reserved.first, local: true };
+    const newKey = formatTicketKey(project.key, made);
+    await tx.ticket.update({ where: { orgId_id: { orgId: project.orgId, id } }, data: { number: made.number, local: true } });
+    // A chave inteira (não pedaço de outra): `ABC-12` não mexe em `ABC-123` nem em `XABC-12`.
+    const whole = new RegExp(`(?<![\\p{L}\\p{N}_-])${oldKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`, "gu");
+    for (const row of await tx.ticket.findMany({ where: { projectId: project.id, description: { contains: oldKey } }, select: { id: true, description: true } })) {
+      const rewritten = row.description.replace(whole, newKey);
+      if (rewritten !== row.description) await tx.ticket.update({ where: { orgId_id: { orgId: project.orgId, id: row.id } }, data: { description: rewritten } });
+    }
+    // Histórico: toda chave guardada como texto (valor exato `"ABC-12"` do JSON), em qualquer campo do evento.
+    await tx.$executeRaw`
+      update activity_events set payload = replace(payload::text, ${`"${oldKey}"`}, ${`"${newKey}"`})::jsonb
+      where org_id = ${project.orgId} and payload::text like ${`%"${oldKey}"%`}`;
+    await this.activity.record(tx, principal, { kind: "ticket.made_local", subjectType: "ticket", subjectId: id, payload: { key: newKey, previousKey: oldKey } });
+    return made;
+  }
+
   async markEarlyStart(tx: TenantClient, principal: Principal, id: string, reason: string | null): Promise<TicketPage> {
     const { project, ticket } = await this.findVisibleTicket(tx, principal.actor, id);
     this.authorization.editTicket(principal.actor, project.id);
@@ -499,7 +542,7 @@ export class TicketsService {
         where: { orgId_id: { orgId: project.orgId, id } },
         data: { earlyStartPersonId: principal.person.id, earlyStartAt: new Date(this.clock.now()), earlyStartViaMcp: viaMcp, earlyStartReason: reason, earlyStartVetoPersonId: null, earlyStartVetoAt: null },
       });
-      await this.activity.record(tx, principal, { kind: "ticket.early_start_marked", subjectType: "ticket", subjectId: id, payload: { key: `${project.key}-${ticket.number}` } });
+      await this.activity.record(tx, principal, { kind: "ticket.early_start_marked", subjectType: "ticket", subjectId: id, payload: { key: formatTicketKey(project.key, ticket) } });
     }
     return this.detailFor(tx, project, id, principal);
   }
@@ -531,7 +574,7 @@ export class TicketsService {
         ...(viaMcp ? {} : { earlyStartVetoPersonId: principal.person.id, earlyStartVetoAt: new Date(this.clock.now()) }),
       },
     });
-    await this.activity.record(tx, principal, { kind: "ticket.early_start_cleared", subjectType: "ticket", subjectId: id, payload: { key: `${project.key}-${ticket.number}`, cause: "removed" } });
+    await this.activity.record(tx, principal, { kind: "ticket.early_start_cleared", subjectType: "ticket", subjectId: id, payload: { key: formatTicketKey(project.key, ticket), cause: "removed" } });
     return this.detailFor(tx, project, id, principal);
   }
 
@@ -542,14 +585,14 @@ export class TicketsService {
    */
   async clearEarlyStarts(tx: TenantClient, principal: Principal, project: Pick<ProjectRow, "id" | "key">, ticketIds: readonly string[], extra: Record<string, unknown>): Promise<string[]> {
     if (ticketIds.length === 0) return [];
-    const cleared = await tx.$queryRaw<{ id: string; number: number }[]>`
+    const cleared = await tx.$queryRaw<{ id: string; number: number; local: boolean }[]>`
       update tickets set early_start_person_id = null, early_start_at = null, early_start_via_mcp = null, early_start_reason = null
        where project_id = ${project.id}::uuid and id = any(${[...new Set(ticketIds)]}::uuid[]) and early_start_at is not null
-      returning id, number`;
+      returning id, number, local`;
     if (cleared.length === 0) return [];
     await touchProjectVersion(tx, project.id);
-    for (const row of [...cleared].sort((a, b) => a.number - b.number)) {
-      await this.activity.record(tx, principal, { kind: "ticket.early_start_cleared", subjectType: "ticket", subjectId: row.id, payload: { key: `${project.key}-${row.number}`, ...extra } });
+    for (const row of [...cleared].sort(compareTicketNumbers)) {
+      await this.activity.record(tx, principal, { kind: "ticket.early_start_cleared", subjectType: "ticket", subjectId: row.id, payload: { key: formatTicketKey(project.key, row), ...extra } });
     }
     return cleared.map((row) => row.id);
   }
@@ -579,7 +622,7 @@ export class TicketsService {
         kind: "ticket.impediment_marked",
         subjectType: "ticket",
         subjectId: id,
-        payload: { key: `${project.key}-${ticket.number}` },
+        payload: { key: formatTicketKey(project.key, ticket) },
       });
     }
     return this.detailFor(tx, project, id, principal);
@@ -597,7 +640,7 @@ export class TicketsService {
   }
 
   /** Apaga o impedimento do ticket, se houver, com o evento (`extra` marca o automático, ao concluir ou cancelar). */
-  private async clearImpedimentOf(tx: TenantClient, principal: Principal, project: ProjectRow, ticket: { id: string; number: number }, extra: Record<string, unknown> = {}): Promise<void> {
+  private async clearImpedimentOf(tx: TenantClient, principal: Principal, project: ProjectRow, ticket: { id: string; number: number; local: boolean }, extra: Record<string, unknown> = {}): Promise<void> {
     await this.clearImpediments(tx, principal, project, [ticket.id], extra);
   }
 
@@ -609,18 +652,18 @@ export class TicketsService {
    */
   async clearImpediments(tx: TenantClient, principal: Principal, project: Pick<ProjectRow, "id" | "key">, ticketIds: readonly string[], extra: Record<string, unknown> = {}): Promise<string[]> {
     if (ticketIds.length === 0) return [];
-    const cleared = await tx.$queryRaw<{ id: string; number: number }[]>`
+    const cleared = await tx.$queryRaw<{ id: string; number: number; local: boolean }[]>`
       update tickets set impediment_reason = null, impediment_person_id = null, impediment_at = null
        where project_id = ${project.id}::uuid and id = any(${[...new Set(ticketIds)]}::uuid[]) and impediment_reason is not null
-      returning id, number`;
+      returning id, number, local`;
     if (cleared.length === 0) return [];
     await touchProjectVersion(tx, project.id); // ADR 0046: `blocked` do resumo muda.
-    for (const row of [...cleared].sort((a, b) => a.number - b.number)) {
+    for (const row of [...cleared].sort(compareTicketNumbers)) {
       await this.activity.record(tx, principal, {
         kind: "ticket.impediment_cleared",
         subjectType: "ticket",
         subjectId: row.id,
-        payload: { key: `${project.key}-${row.number}`, ...extra },
+        payload: { key: formatTicketKey(project.key, row), ...extra },
       });
     }
     return cleared.map((row) => row.id);
@@ -752,7 +795,7 @@ export class TicketsService {
         kind: "ticket.updated",
         subjectType: "ticket",
         subjectId: row.id,
-        payload: { key: `${project.key}-${row.number}`, fields: ["status"], status: { from: row.status, to }, automatic: true, ...event },
+        payload: { key: formatTicketKey(project.key, row), fields: ["status"], status: { from: row.status, to }, automatic: true, ...event },
       });
     }
   }
@@ -801,17 +844,51 @@ export class TicketsService {
   }
 
   /**
-   * Reserva `count` números consecutivos e devolve o primeiro. O UPDATE trava a linha do projeto até o fim da
+   * Reserva `count` números consecutivos e devolve o primeiro e a série (ADR 0074). O UPDATE trava a linha do projeto até o fim da
    * transação, o que serializa criações simultâneas; números nunca são reutilizados.
+   * - `auto`: série local se o projeto usa série local, senão a da origem (o caminho de todo ticket criado aqui sem número);
+   * - `local`: série local, e liga a série no projeto (`create_ticket` com `local`);
+   * - `origin`: sempre a série da origem, sem ligar nada (a importação do produto, ADR 0060).
    */
-  async allocateNumbers(tx: TenantClient, project: ProjectRow, count: number): Promise<number> {
-    const updated = await tx.project.update({
-      where: { orgId_id: { orgId: project.orgId, id: project.id } },
-      data: { nextTicketNumber: { increment: count } },
-      select: { nextTicketNumber: true },
-    });
+  async allocateNumbers(tx: TenantClient, project: ProjectRow, count: number, choice: SeriesChoice = "auto"): Promise<{ first: number; local: boolean }> {
+    if (typeof choice === "object") return this.reserveOriginNumber(tx, project, choice.number);
+    const turnOn = choice === "local";
+    const allowLocal = choice !== "origin";
+    const rows = await tx.$queryRaw<{ local: boolean; after: number }[]>`
+      update projects set
+        uses_local_series = uses_local_series or ${turnOn}::boolean,
+        next_ticket_number = next_ticket_number + case when (uses_local_series or ${turnOn}::boolean) and ${allowLocal}::boolean then 0 else ${count}::int end,
+        next_local_ticket_number = next_local_ticket_number + case when (uses_local_series or ${turnOn}::boolean) and ${allowLocal}::boolean then ${count}::int else 0 end,
+        updated_at = now()
+      where org_id = ${project.orgId} and id = ${project.id}::uuid
+      returning (uses_local_series and ${allowLocal}::boolean) as local,
+                case when uses_local_series and ${allowLocal}::boolean then next_local_ticket_number else next_ticket_number end as after`;
+    const row = rows[0];
+    if (!row) throw new NotFoundException("Projeto não encontrado.");
     await touchProjectVersion(tx, project.id); // ADR 0046: criar e importar sempre passam por aqui; o toque sai no fim da transação.
-    return updated.nextTicketNumber - count;
+    return { first: row.after - count, local: row.local };
+  }
+
+  /**
+   * Reserva um número da série da origem escolhido por quem cria (ADR 0074, item 4): só vale em projeto com série local ligada
+   * (`number_requires_local_series`) e com o número livre (`number_in_use`). Não exige ordem: buraco na origem vira buraco aqui. O
+   * contador da origem passa do maior número escolhido, para a importação do produto nunca cair em cima dele. O UPDATE trava a
+   * linha do projeto antes da conferência, então duas criações com o mesmo número se serializam.
+   */
+  private async reserveOriginNumber(tx: TenantClient, project: ProjectRow, number: number): Promise<{ first: number; local: boolean }> {
+    const rows = await tx.$queryRaw<{ uses_local_series: boolean }[]>`
+      update projects set next_ticket_number = greatest(next_ticket_number, least(${number}::bigint + 1, 2147483647)::int), updated_at = now()
+      where org_id = ${project.orgId} and id = ${project.id}::uuid
+      returning uses_local_series`;
+    if (!rows[0]) throw new NotFoundException("Projeto não encontrado.");
+    if (!rows[0].uses_local_series) {
+      throw new ConflictException({ code: "number_requires_local_series", message: "Só um projeto com série local aceita número escolhido; crie um ticket local antes." });
+    }
+    if (await tx.ticket.findFirst({ where: { projectId: project.id, local: false, number }, select: { id: true } })) {
+      throw new ConflictException({ code: "number_in_use", message: `O número ${number} já está em uso neste projeto.` });
+    }
+    await touchProjectVersion(tx, project.id);
+    return { first: number, local: false };
   }
 
   /**
@@ -823,32 +900,35 @@ export class TicketsService {
    * pode diferir e um ticket citante ficar sem a trava antecipada; o caso restante é aceito (só vira 409 `concurrent_update`
    * retentável, nunca dado errado).
    */
-  async lockLinkedTickets(tx: TenantClient, project: ProjectRow, parentId: string | null, descriptions: readonly string[], extraIds: readonly string[] = []): Promise<void> {
-    const first = await this.peekNextNumber(tx, project);
-    const fresh = new Set(descriptions.map((_d, at) => first + at));
+  async lockLinkedTickets(tx: TenantClient, project: ProjectRow, parentId: string | null, descriptions: readonly string[], extraIds: readonly string[] = [], choice: SeriesChoice = "auto"): Promise<void> {
+    const peeked = await this.peekNextNumber(tx, project, choice);
+    const fresh = new Set(descriptions.map((_d, at) => ticketKeyNumberText({ number: peeked.first + at, local: peeked.local })));
     const ids = new Set<string>([...(parentId === null ? [] : [parentId]), ...extraIds]);
-    const mentioned = new Set<number>();
-    for (const description of descriptions) for (const number of this.mentionedNumbers(project, { id: "", number: -1, description })) mentioned.add(number);
-    if (mentioned.size > 0) {
-      for (const row of await tx.ticket.findMany({ where: { projectId: project.id, number: { in: [...mentioned] } }, select: { id: true } })) ids.add(row.id);
+    const mentioned = new Map<boolean, Set<number>>([[false, new Set()], [true, new Set()]]);
+    for (const description of descriptions) for (const found of this.mentionedTickets(project, { id: "", number: -1, local: false, description })) mentioned.get(found.local)?.add(found.number);
+    const wanted = [...mentioned].filter(([, numbers]) => numbers.size > 0).map(([local, numbers]) => ({ local, number: { in: [...numbers] } }));
+    if (wanted.length > 0) {
+      for (const row of await tx.ticket.findMany({ where: { projectId: project.id, OR: wanted }, select: { id: true } })) ids.add(row.id);
     }
     const prefix = `${project.key}-`;
     const candidates = await tx.ticket.findMany({
       where: {
         projectId: project.id,
-        ...(fresh.size <= MANY ? { OR: [...fresh].map((number) => ({ description: { contains: `${prefix}${number}` } })) } : { description: { contains: prefix } }),
+        ...(fresh.size <= MANY ? { OR: [...fresh].map((text) => ({ description: { contains: `${prefix}${text}` } })) } : { description: { contains: prefix } }),
       },
-      select: { id: true, number: true, description: true },
+      select: { id: true, number: true, local: true, description: true },
     });
-    for (const candidate of candidates) if (this.mentionedNumbers(project, candidate).some((number) => fresh.has(number))) ids.add(candidate.id);
+    for (const candidate of candidates) if (this.mentionedTickets(project, candidate).some((found) => fresh.has(ticketKeyNumberText(found)))) ids.add(candidate.id);
     // A ordem única (`lockTicketSet`): estes, mais a subida do pai (a situação dele sai dos filhos, ADR 0068), num comando só.
     await this.lockTicketSet(tx, project, { ids: [...ids], ancestorsOf: [parentId] });
   }
 
-  /** O próximo número do projeto, lido SEM trava: só para o texto de um evento escrito antes da reserva (ver `create`). */
-  async peekNextNumber(tx: TenantClient, project: ProjectRow): Promise<number> {
-    const row = await tx.project.findFirstOrThrow({ where: { id: project.id }, select: { nextTicketNumber: true } });
-    return row.nextTicketNumber;
+  /** O próximo número que a reserva vai devolver para `choice`, lido SEM trava: só para o texto de um evento escrito antes da reserva (ver `create`). */
+  async peekNextNumber(tx: TenantClient, project: ProjectRow, choice: SeriesChoice = "auto"): Promise<{ first: number; local: boolean }> {
+    if (typeof choice === "object") return { first: choice.number, local: false };
+    const row = await tx.project.findFirstOrThrow({ where: { id: project.id }, select: { nextTicketNumber: true, nextLocalTicketNumber: true, usesLocalSeries: true } });
+    const local = choice !== "origin" && (row.usesLocalSeries || choice === "local");
+    return { first: local ? row.nextLocalTicketNumber : row.nextTicketNumber, local };
   }
 
   /** O ticket como a página o lê: o detalhe mais as contribuições e se quem lê pode mexer nelas (ADR 0041). */
@@ -872,7 +952,7 @@ export class TicketsService {
    * A raiz de ideia mais próxima de `startId`, ele incluído (ADR 0042): uma consulta recursiva, qualquer que seja a
    * profundidade. `null` quando `startId` é nulo ou não está dentro de nenhuma ideia.
    */
-  async ideaRootFor(tx: TenantClient, project: Pick<ProjectRow, "orgId" | "id">, startId: string | null): Promise<{ id: string; number: number; stage: IdeaStage } | null> {
+  async ideaRootFor(tx: TenantClient, project: Pick<ProjectRow, "orgId" | "id">, startId: string | null): Promise<{ id: string; number: number; local: boolean; stage: IdeaStage } | null> {
     return ideaRootOfTicket(tx, scopeOf(project), startId);
   }
 
@@ -922,7 +1002,7 @@ export class TicketsService {
       ticketLabelsOf(tx, id),
       tx.ticketRelation.findMany({
         where: { toTicketId: id, kind: "mentions" },
-        select: { from: { select: { id: true, number: true, title: true, status: true, dueDate: true } } },
+        select: { from: { select: { id: true, number: true, local: true, title: true, status: true, dueDate: true } } },
       }),
       tx.ticketRelation.findMany({
         where: { kind: "depends_on", OR: [{ fromTicketId: id }, { toTicketId: id }] },
@@ -930,16 +1010,16 @@ export class TicketsService {
           id: true,
           fromTicketId: true,
           need: true,
-          from: { select: { id: true, number: true, title: true, status: true, dueDate: true } },
-          to: { select: { id: true, number: true, title: true, status: true, dueDate: true } },
+          from: { select: { id: true, number: true, local: true, title: true, status: true, dueDate: true } },
+          to: { select: { id: true, number: true, local: true, title: true, status: true, dueDate: true } },
         },
       }),
       tx.ticketExternalRef.findFirst({ where: { ticketId: id }, select: { provider: true, externalKey: true, externalUrl: true, missingSince: true, externalCreatedAt: true, externalStartedAt: true, externalCompletedAt: true, externalCanceledAt: true, creatorPersonId: true, externalCreatorName: true } }),
       // "Relacionado a" (ADR 0061, fatia 3): uma linha por par, mostrada nos dois tickets; até `RELATED_PAGE_MAX` de cada lado, cortados abaixo.
       Promise.all([
-        tx.ticketRelation.findMany({ where: { kind: "related", fromTicketId: id }, orderBy: { to: { number: "asc" } }, take: RELATED_PAGE_MAX, select: { id: true, fromTicketId: true, from: { select: { id: true, number: true, title: true, status: true, dueDate: true } }, to: { select: { id: true, number: true, title: true, status: true, dueDate: true } } } }),
-        tx.ticketRelation.findMany({ where: { kind: "related", toTicketId: id }, orderBy: { from: { number: "asc" } }, take: RELATED_PAGE_MAX, select: { id: true, fromTicketId: true, from: { select: { id: true, number: true, title: true, status: true, dueDate: true } }, to: { select: { id: true, number: true, title: true, status: true, dueDate: true } } } }),
-      ]).then(([outgoing, incoming]) => [...outgoing, ...incoming].sort((a, b) => (a.fromTicketId === id ? a.to : a.from).number - (b.fromTicketId === id ? b.to : b.from).number).slice(0, RELATED_PAGE_MAX)),
+        tx.ticketRelation.findMany({ where: { kind: "related", fromTicketId: id }, orderBy: { to: { number: "asc" } }, take: RELATED_PAGE_MAX, select: { id: true, fromTicketId: true, from: { select: { id: true, number: true, local: true, title: true, status: true, dueDate: true } }, to: { select: { id: true, number: true, local: true, title: true, status: true, dueDate: true } } } }),
+        tx.ticketRelation.findMany({ where: { kind: "related", toTicketId: id }, orderBy: { from: { number: "asc" } }, take: RELATED_PAGE_MAX, select: { id: true, fromTicketId: true, from: { select: { id: true, number: true, local: true, title: true, status: true, dueDate: true } }, to: { select: { id: true, number: true, local: true, title: true, status: true, dueDate: true } } } }),
+      ]).then(([outgoing, incoming]) => [...outgoing, ...incoming].sort((a, b) => compareTicketNumbers(a.fromTicketId === id ? a.to : a.from, b.fromTicketId === id ? b.to : b.from)).slice(0, RELATED_PAGE_MAX)),
     ]);
     const fromLinear = await linearRelationIds(tx, [...dependencies, ...related].map((relation) => relation.id));
     const iso = (date: Date | null): string | null => (date ? date.toISOString() : null);
@@ -960,8 +1040,8 @@ export class TicketsService {
     const branchProgress = branches.get(id)?.progress ?? null;
     const progress = new Map(branchProgress ? [[id, branchProgress] as const] : []);
     const ideaRoot = branches.get(id)?.ideaRoot ?? null;
-    const idea: TicketIdea = ideaRoot === null ? null : ideaRoot.id === id ? { root: true, stage: ideaRoot.stage } : { root: false, rootId: ideaRoot.id, rootKey: `${project.key}-${ideaRoot.number}` };
-    const mentionedBy = mentions.map((relation) => relation.from).sort((a, b) => a.number - b.number);
+    const idea: TicketIdea = ideaRoot === null ? null : ideaRoot.id === id ? { root: true, stage: ideaRoot.stage } : { root: false, rootId: ideaRoot.id, rootKey: formatTicketKey(project.key, ideaRoot) };
+    const mentionedBy = mentions.map((relation) => relation.from).sort(compareTicketNumbers);
     const byNumber = (a: MentionedByRow, b: MentionedByRow) => a.number - b.number;
     const marked = (relation: { id: string }, ticket: MentionedByRow): LinkRow => ({ ...ticket, fromLinear: fromLinear.has(relation.id) });
     const withNeed = (relation: { id: string; need: string | null }, ticket: MentionedByRow): DependencyRow => ({ ...marked(relation, ticket), need: dependencyNeedSchema.parse(relation.need) });
@@ -974,7 +1054,7 @@ export class TicketsService {
       : null;
     // A prioridade que vale sai da MESMA consulta recursiva do ramo (a subida pelos ancestrais já está nela): um instantâneo só.
     const source = branches.get(id)?.prioritySource ?? null;
-    const effective = source ? { value: source.value, from: { id: source.id, key: `${project.key}-${source.number}` } } : { value: 0, from: null };
+    const effective = source ? { value: source.value, from: { id: source.id, key: formatTicketKey(project.key, source) } } : { value: 0, from: null };
     const impededBy = isBlocked(row) && row.impedimentPersonId
       ? await tx.person.findFirst({ where: { id: row.impedimentPersonId }, select: { id: true, displayName: true, avatarUrl: true } })
       : null;
@@ -1098,22 +1178,23 @@ export class TicketsService {
       kind: "ticket.related_removed",
       subjectType: "ticket",
       subjectId: id,
-      payload: { key: `${project.key}-${ticket.number}`, relatedKey: `${project.key}-${other.number}`, relatedTicketId: other.id },
+      payload: { key: formatTicketKey(project.key, ticket), relatedKey: formatTicketKey(project.key, other), relatedTicketId: other.id },
     });
     return this.detailFor(tx, project, id, principal);
   }
 
   /**
-   * A regra única de "menciona" (ADR 0037): os números de ticket do projeto que a descrição cita (pela mesma `mentionedKeys`
-   * que a web usa), sem o próprio ticket. Não sabe se o número existe.
+   * A regra única de "menciona" (ADR 0037): os tickets do projeto (número e série) que a descrição cita (pela mesma `mentionedKeys`
+   * que a web usa), sem o próprio ticket. Não sabe se o ticket existe.
    */
-  private mentionedNumbers(project: Pick<ProjectRow, "key">, source: MentionSource): number[] {
-    const prefix = `${project.key}-`;
-    const numbers = mentionedKeys(source.description)
-      .filter((key) => key.startsWith(prefix))
-      .map((key) => Number(key.slice(prefix.length)))
-      .filter((number) => Number.isSafeInteger(number) && number !== source.number);
-    return [...new Set(numbers)];
+  private mentionedTickets(project: Pick<ProjectRow, "key">, source: MentionSource): TicketNumber[] {
+    const found = new Map<string, TicketNumber>();
+    for (const key of mentionedKeys(source.description)) {
+      const parsed = parseTicketKey(key);
+      if (parsed === null || parsed.project !== project.key.toUpperCase() || (parsed.number === source.number && parsed.local === source.local)) continue;
+      found.set(ticketKeyNumberText(parsed), { number: parsed.number, local: parsed.local });
+    }
+    return [...found.values()];
   }
 
   /**
@@ -1123,19 +1204,23 @@ export class TicketsService {
    */
   async reconcileMentions(tx: TenantClient, project: ProjectRow, sources: readonly MentionSource[]): Promise<MentionCounts> {
     if (sources.length === 0) return { created: 0, removed: 0 };
-    const wanted = new Map(sources.map((source) => [source.id, this.mentionedNumbers(project, source)]));
-    const allNumbers = [...new Set([...wanted.values()].flat())];
-    const idOf = new Map<number, string>();
-    if (allNumbers.length > 0) {
-      const found = await tx.ticket.findMany({ where: { projectId: project.id, number: { in: allNumbers } }, select: { id: true, number: true } });
-      for (const row of found) idOf.set(row.number, row.id);
+    const wanted = new Map(sources.map((source) => [source.id, this.mentionedTickets(project, source)]));
+    const byText = new Map<string, TicketNumber>();
+    for (const list of wanted.values()) for (const found of list) byText.set(ticketKeyNumberText(found), found);
+    const idOf = new Map<string, string>();
+    if (byText.size > 0) {
+      const series = [false, true]
+        .map((local) => ({ local, number: { in: [...byText.values()].filter((found) => found.local === local).map((found) => found.number) } }))
+        .filter((entry) => entry.number.in.length > 0);
+      const found = await tx.ticket.findMany({ where: { projectId: project.id, OR: series }, select: { id: true, number: true, local: true } });
+      for (const row of found) idOf.set(ticketKeyNumberText(row), row.id);
     }
     const existing = await tx.ticketRelation.findMany({
       where: { fromTicketId: { in: sources.map((source) => source.id) }, kind: "mentions" },
       select: { id: true, fromTicketId: true, toTicketId: true },
     });
     const wantedPairs = new Set<string>();
-    for (const [from, numbers] of wanted) for (const number of numbers) if (idOf.has(number)) wantedPairs.add(`${from}>${idOf.get(number)}`);
+    for (const [from, found] of wanted) for (const target of found) { const to = idOf.get(ticketKeyNumberText(target)); if (to !== undefined) wantedPairs.add(`${from}>${to}`); }
     const have = new Set(existing.map((row) => `${row.fromTicketId}>${row.toTicketId}`));
     const stale = existing.filter((row) => !wantedPairs.has(`${row.fromTicketId}>${row.toTicketId}`)).map((row) => row.id);
     const missing = [...wantedPairs].filter((pair) => !have.has(pair)).map((pair) => pair.split(">") as [string, string]);
@@ -1153,8 +1238,8 @@ export class TicketsService {
   }
 
   /** Uma descrição acaba de ser gravada (criação ou alteração): refaz as ligações que saem deste ticket. */
-  async syncMentions(tx: TenantClient, project: ProjectRow, ticket: { id: string; number: number }, description: string): Promise<void> {
-    await this.reconcileMentions(tx, project, [{ id: ticket.id, number: ticket.number, description }]);
+  async syncMentions(tx: TenantClient, project: ProjectRow, ticket: { id: string; number: number; local: boolean }, description: string): Promise<void> {
+    await this.reconcileMentions(tx, project, [{ id: ticket.id, number: ticket.number, local: ticket.local, description }]);
   }
 
   /**
@@ -1163,7 +1248,7 @@ export class TicketsService {
    * chave, ou, para muitos números de uma vez, que contém a chave do projeto com hífen); quem decide é `mentionedKeys`.
    * Uma consulta só, não uma por ticket novo.
    */
-  async backfillMentionsTo(tx: TenantClient, project: ProjectRow, created: readonly { id: string; number: number }[]): Promise<void> {
+  async backfillMentionsTo(tx: TenantClient, project: ProjectRow, created: readonly { id: string; number: number; local: boolean }[]): Promise<void> {
     if (created.length === 0) return;
     const newIds = new Set(created.map((row) => row.id));
     const prefix = `${project.key}-`;
@@ -1172,19 +1257,19 @@ export class TicketsService {
         projectId: project.id,
         id: { notIn: [...newIds] },
         ...(created.length <= MANY
-          ? { OR: created.map((row) => ({ description: { contains: `${prefix}${row.number}` } })) }
+          ? { OR: created.map((row) => ({ description: { contains: `${prefix}${ticketKeyNumberText(row)}` } })) }
           : { description: { contains: prefix } }),
       },
-      select: { id: true, number: true, description: true },
+      select: { id: true, number: true, local: true, description: true },
     });
-    const newNumbers = new Set(created.map((row) => row.number));
-    const sources = candidates.filter((candidate) => this.mentionedNumbers(project, candidate).some((number) => newNumbers.has(number)));
+    const newNumbers = new Set(created.map((row) => ticketKeyNumberText(row)));
+    const sources = candidates.filter((candidate) => this.mentionedTickets(project, candidate).some((found) => newNumbers.has(ticketKeyNumberText(found))));
     await this.reconcileMentions(tx, project, sources);
   }
 
   /** Refaz as ligações `mentions` de todos os tickets do projeto (ferramenta local) e devolve as contagens. */
   async rebuildMentions(tx: TenantClient, project: ProjectRow): Promise<{ read: number } & MentionCounts> {
-    const sources = await tx.ticket.findMany({ where: { projectId: project.id }, select: { id: true, number: true, description: true } });
+    const sources = await tx.ticket.findMany({ where: { projectId: project.id }, select: { id: true, number: true, local: true, description: true } });
     return { read: sources.length, ...(await this.reconcileMentions(tx, project, sources)) };
   }
 
@@ -1196,7 +1281,7 @@ export class TicketsService {
     tx: TenantClient,
     principal: Principal,
     projectId: string,
-    body: { title: string; description?: string | undefined; parentId?: string | null | undefined; status?: TicketStatus | undefined; assigneeIds?: string[] | undefined; idea?: boolean | undefined; dueDate?: string | null | undefined },
+    body: { title: string; description?: string | undefined; parentId?: string | null | undefined; status?: TicketStatus | undefined; assigneeIds?: string[] | undefined; idea?: boolean | undefined; dueDate?: string | null | undefined; local?: boolean | undefined; number?: number | undefined },
     extraPayload: Record<string, string> = {},
     /** Só MCP (ADR 0043): repetir com o mesmo `requestId`, do mesmo token, em até 10 minutos, devolve o ticket já criado. */
     request?: { id: string; digest: string },
@@ -1230,6 +1315,8 @@ export class TicketsService {
         assigneeIds: body.assigneeIds ?? [],
         ...(body.idea ? { idea: true } : {}),
         ...(body.dueDate ? { dueDate: body.dueDate } : {}),
+        ...(body.local ? { local: true } : {}),
+        ...(body.number !== undefined ? { number: body.number } : {}),
       },
       extraPayload,
     );
@@ -1245,18 +1332,21 @@ export class TicketsService {
   private async findCreatedByRequest(tx: TenantClient, project: ProjectRow, personId: string, tokenId: string, requestId: string): Promise<{ id: string; digest: string | null } | null> {
     const cutoff = new Date(this.now() - REQUEST_REPEAT_WINDOW_MS);
     const mine: string[] = [];
-    let below = 2_147_483_647; // o maior `integer` do banco
-    for (let batch = 0; batch < REQUEST_LOOKBACK_BATCHES; batch += 1) {
-      const rows = await tx.ticket.findMany({
-        where: { projectId: project.id, number: { lt: below } },
-        orderBy: { number: "desc" },
-        take: REQUEST_LOOKBACK_BATCH_SIZE,
-        select: { id: true, number: true, createdAt: true, createdByPersonId: true },
-      });
-      for (const row of rows) if (row.createdByPersonId === personId && row.createdAt >= cutoff) mine.push(row.id);
-      const last = rows.at(-1);
-      if (rows.length < REQUEST_LOOKBACK_BATCH_SIZE || !last || last.createdAt < cutoff) break;
-      below = last.number;
+    // Uma série de cada vez (ADR 0074): o número cresce com o tempo dentro de cada série, não entre as duas.
+    for (const local of [true, false]) {
+      let below = 2_147_483_647; // o maior `integer` do banco
+      for (let batch = 0; batch < REQUEST_LOOKBACK_BATCHES; batch += 1) {
+        const rows = await tx.ticket.findMany({
+          where: { projectId: project.id, local, number: { lt: below } },
+          orderBy: { number: "desc" },
+          take: REQUEST_LOOKBACK_BATCH_SIZE,
+          select: { id: true, number: true, local: true, createdAt: true, createdByPersonId: true },
+        });
+        for (const row of rows) if (row.createdByPersonId === personId && row.createdAt >= cutoff) mine.push(row.id);
+        const last = rows.at(-1);
+        if (rows.length < REQUEST_LOOKBACK_BATCH_SIZE || !last || last.createdAt < cutoff) break;
+        below = last.number;
+      }
     }
     if (mine.length === 0) return null;
     const events = await tx.activityEvent.findMany({
@@ -1297,6 +1387,10 @@ export class TicketsService {
       idea?: boolean;
       /** Prazo (ADR 0064), já validado; ausente = sem prazo. */
       dueDate?: string;
+      /** Ticket local (ADR 0074): liga a série local do projeto, se ainda não estiver ligada. */
+      local?: boolean;
+      /** Número da origem escolhido (ADR 0074, item 4); não convive com `local`. */
+      number?: number;
     },
     extraPayload: Record<string, string> = {},
   ): Promise<TicketDetail> {
@@ -1317,13 +1411,16 @@ export class TicketsService {
     // Ordem das travas (ADR 0046): as linhas de tickets (pai, mencionados, citantes, ancestrais do pai) antes da linha do
     // projeto (reserva de números), que é a última trava das outras escritas. O número só entra no texto do evento (`peekNextNumber`).
     // Inclui a subida do pai, cuja situação sai dos filhos (ADR 0068): tudo pela ordem única, antes da linha do projeto.
-    await this.lockLinkedTickets(tx, project, input.parentId, [input.description]);
-    const number = await this.allocateNumbers(tx, project, 1);
+    if (input.local && input.number !== undefined) throw new UnprocessableEntityException({ code: "validation_error", message: "`local` e `number` não podem vir juntos." });
+    const choice: SeriesChoice = input.number !== undefined ? { number: input.number } : input.local ? "local" : "auto";
+    await this.lockLinkedTickets(tx, project, input.parentId, [input.description], [], choice);
+    const reserved = await this.allocateNumbers(tx, project, 1, choice);
     const created = await tx.ticket.create({
       data: {
         orgId: project.orgId,
         projectId: project.id,
-        number,
+        number: reserved.first,
+        local: reserved.local,
         parentId: input.parentId,
         title: input.title,
         description: input.description,
@@ -1340,13 +1437,13 @@ export class TicketsService {
         data: assigneeIds.map((personId) => ({ orgId: project.orgId, ticketId: created.id, personId })),
       });
     }
-    await this.deriveStatuses(tx, principal, project, [input.parentId], { causedBy: `${project.key}-${number}` });
+    await this.deriveStatuses(tx, principal, project, [input.parentId], { causedBy: formatTicketKey(project.key, created) });
     await this.activity.record(tx, principal, {
       kind: "ticket.created",
       subjectType: "ticket",
       subjectId: created.id,
       payload: {
-        key: `${project.key}-${number}`,
+        key: formatTicketKey(project.key, created),
         title: created.title,
         parentId: created.parentId,
         status: created.status,
@@ -1360,7 +1457,7 @@ export class TicketsService {
         kind: "ticket.idea_registered",
         subjectType: "ticket",
         subjectId: created.id,
-        payload: { key: `${project.key}-${number}`, source: "created" },
+        payload: { key: formatTicketKey(project.key, created), source: "created" },
       });
     }
     return this.detail(tx, project, created.id);
@@ -1385,14 +1482,14 @@ export class TicketsService {
     tx: TenantClient,
     principal: Principal,
     project: ProjectRow,
-    from: { id: string; number: number },
-    to: { id: string; number: number },
+    from: { id: string; number: number; local: boolean },
+    to: { id: string; number: number; local: boolean },
     need: DependencyNeed = "start",
   ): Promise<"created" | "changed" | "exists" | "cycle" | "self"> {
     if (from.id === to.id) return "self";
     await this.lockDependencies(tx, project.id);
     const edges = await tx.ticketRelation.findMany({ where: { projectId: project.id, kind: "depends_on" }, select: { id: true, fromTicketId: true, toTicketId: true, need: true } });
-    const keys = { key: `${project.key}-${from.number}`, dependsOnKey: `${project.key}-${to.number}`, dependsOnTicketId: to.id };
+    const keys = { key: formatTicketKey(project.key, from), dependsOnKey: formatTicketKey(project.key, to), dependsOnTicketId: to.id };
     const existing = edges.find((edge) => edge.fromTicketId === from.id && edge.toTicketId === to.id);
     if (existing) {
       if (existing.need === need) return "exists";
@@ -1437,7 +1534,7 @@ export class TicketsService {
     }
     const outcome = await this.linkDependency(tx, principal, project, ticket, other, need);
     if (outcome === "cycle") {
-      throw new ConflictException({ code: "dependency_cycle", message: "Isso fecharia um ciclo de dependências.", details: { key: `${project.key}-${other.number}` } });
+      throw new ConflictException({ code: "dependency_cycle", message: "Isso fecharia um ciclo de dependências.", details: { key: formatTicketKey(project.key, other) } });
     }
     return this.detailFor(tx, project, id, principal);
   }
@@ -1500,7 +1597,7 @@ export class TicketsService {
     await tx.$queryRaw`select 1 from tickets where org_id = ${project.orgId} and id = ${ticketId}::uuid for update`;
   }
 
-  private async addAssignee(tx: TenantClient, principal: Principal, project: ProjectRow, ticket: { id: string; number: number }, personId: string): Promise<void> {
+  private async addAssignee(tx: TenantClient, principal: Principal, project: ProjectRow, ticket: { id: string; number: number; local: boolean }, personId: string): Promise<void> {
     const key = { orgId_ticketId_personId: { orgId: project.orgId, ticketId: ticket.id, personId } };
     if (await tx.ticketAssignee.findUnique({ where: key })) return;
     await touchProjectVersion(tx, project.id); // ADR 0046: as pessoas aparecem no resumo.
@@ -1509,11 +1606,11 @@ export class TicketsService {
       kind: "ticket.assignee_added",
       subjectType: "ticket",
       subjectId: ticket.id,
-      payload: { key: `${project.key}-${ticket.number}`, personId },
+      payload: { key: formatTicketKey(project.key, ticket), personId },
     });
   }
 
-  private async removeAssignee(tx: TenantClient, principal: Principal, project: ProjectRow, ticket: { id: string; number: number }, personId: string): Promise<void> {
+  private async removeAssignee(tx: TenantClient, principal: Principal, project: ProjectRow, ticket: { id: string; number: number; local: boolean }, personId: string): Promise<void> {
     const key = { orgId_ticketId_personId: { orgId: project.orgId, ticketId: ticket.id, personId } };
     await touchProjectVersion(tx, project.id); // ADR 0046
     await tx.ticketAssignee.delete({ where: key });
@@ -1521,7 +1618,7 @@ export class TicketsService {
       kind: "ticket.assignee_removed",
       subjectType: "ticket",
       subjectId: ticket.id,
-      payload: { key: `${project.key}-${ticket.number}`, personId },
+      payload: { key: formatTicketKey(project.key, ticket), personId },
     });
   }
 
@@ -1562,14 +1659,14 @@ export class TicketsService {
       kind: "ticket.dependency_removed",
       subjectType: "ticket",
       subjectId: id,
-      payload: { key: `${project.key}-${ticket.number}`, dependsOnKey: `${project.key}-${other.number}`, dependsOnTicketId: other.id },
+      payload: { key: formatTicketKey(project.key, ticket), dependsOnKey: formatTicketKey(project.key, other), dependsOnTicketId: other.id },
     });
     return this.detailFor(tx, project, id, principal);
   }
 
   /** Inexistente, de outra organização (RLS) ou de outro projeto: o mesmo 404 de "ticket não encontrado". */
-  private async requireSameProjectTicket(tx: TenantClient, projectId: string, ticketId: string): Promise<{ id: string; number: number }> {
-    const other = await tx.ticket.findFirst({ where: { id: ticketId, projectId }, select: { id: true, number: true } });
+  private async requireSameProjectTicket(tx: TenantClient, projectId: string, ticketId: string): Promise<{ id: string; number: number; local: boolean }> {
+    const other = await tx.ticket.findFirst({ where: { id: ticketId, projectId }, select: { id: true, number: true, local: true } });
     if (!other) throw new NotFoundException("Ticket não encontrado.");
     return other;
   }
@@ -1596,7 +1693,7 @@ export class TicketsService {
     await this.lockLinkedTickets(tx, project, parentId, [group.description], group.ticketIds);
     const found = await tx.ticket.findMany({
       where: { id: { in: group.ticketIds }, projectId: project.id, parentId },
-      select: { id: true, number: true, parentId: true },
+      select: { id: true, number: true, local: true, parentId: true },
     });
     const withChildren = found.length === 0 ? 0 : await tx.ticket.count({ where: { parentId: { in: found.map((row) => row.id) } } });
     if (found.length !== group.ticketIds.length || withChildren > 0) {
@@ -1612,7 +1709,7 @@ export class TicketsService {
       { title: group.title, description: group.description, parentId, status: "todo", assigneeIds: [] },
       origin,
     );
-    for (const moved of [...found].sort((a, b) => a.number - b.number)) {
+    for (const moved of [...found].sort(compareTicketNumbers)) {
       await tx.ticket.update({
         where: { orgId_id: { orgId: project.orgId, id: moved.id } },
         data: { parentId: created.id },
@@ -1622,7 +1719,7 @@ export class TicketsService {
         subjectType: "ticket",
         subjectId: moved.id,
         payload: {
-          key: `${project.key}-${moved.number}`,
+          key: formatTicketKey(project.key, moved),
           fields: ["parentId"],
           parentId: { from: parentId, to: created.id },
           ...origin,

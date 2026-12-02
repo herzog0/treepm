@@ -17,7 +17,7 @@ import {
 } from "@nestjs/common";
 import type { Response } from "express";
 import type { TenantClient } from "@treepm/db";
-import { deriveParentStatuses, ticketProgress } from "@treepm/domain";
+import { deriveParentStatuses, ticketProgress, formatTicketKey } from "@treepm/domain";
 import { z } from "zod";
 import { AuthorizationService } from "../access/authorization.service.js";
 import { CurrentPrincipal } from "../access/principal.js";
@@ -146,7 +146,7 @@ export class TicketsController {
     // Ordem das travas (ADR 0046): as linhas de tickets primeiro (o pai com a subida, cuja situação sai dos filhos, ADR 0068, os
     // mencionados e os que citam as chaves novas, pela ordem única), a linha do projeto (reserva de números) depois.
     await this.tickets.lockLinkedTickets(tx, project, body.parentId ?? null, flat.map(({ item }) => item.description ?? ""));
-    const first = await this.tickets.allocateNumbers(tx, project, flat.length);
+    const { first, local } = await this.tickets.allocateNumbers(tx, project, flat.length);
     // IDs gerados pelo banco (`app_uuid_v7()`, o mesmo padrão da coluna) em UMA consulta; com eles, pais e filhos
     // entram na mesma inserção em lote (a FK do pai é verificada no fim do comando). Total de idas ao banco
     // da importação: constante, independente da quantidade de itens.
@@ -156,6 +156,7 @@ export class TicketsController {
       id: ids[index] as string,
       projectId,
       number: first + index,
+      local,
       parentId: parentIndex === null ? (body.parentId ?? null) : (ids[parentIndex] ?? null),
       title: item.title,
       description: item.description ?? "",
@@ -177,6 +178,7 @@ export class TicketsController {
           orgId: project.orgId,
           projectId,
           number: row.number,
+          local: row.local,
           parentId: row.parentId,
           title: row.title,
           description: row.description,
@@ -189,16 +191,16 @@ export class TicketsController {
       kind: "ticket.imported",
       subjectType: "project",
       subjectId: projectId,
-      payload: { count: flat.length, firstNumber: first, lastNumber: first + flat.length - 1 },
+      payload: { count: flat.length, firstNumber: first, lastNumber: first + flat.length - 1, ...(local ? { local: true } : {}) },
     });
     await this.tickets.reconcileMentions(tx, project, rows);
     await this.tickets.backfillMentionsTo(tx, project, rows);
-    await this.tickets.deriveStatuses(tx, principal, project, [body.parentId], { causedBy: `${project.key}-${first}` });
+    await this.tickets.deriveStatuses(tx, principal, project, [body.parentId], { causedBy: formatTicketKey(project.key, { number: first, local }) });
     // Dentro de uma ideia, o progresso e o `idea` dos itens são os de quem está dentro: um nó de raiz só para o cálculo.
     const nodes = toNodes(rows);
     if (parentIdea && body.parentId) nodes.push({ id: body.parentId, parentId: null, status: "todo", ideaStage: "new" });
     const progress = ticketProgress(nodes);
-    const rootIdea = parentIdea ? { root: false as const, rootId: parentIdea.id, rootKey: `${project.key}-${parentIdea.number}` } : null;
+    const rootIdea = parentIdea ? { root: false as const, rootId: parentIdea.id, rootKey: formatTicketKey(project.key, parentIdea) } : null;
     return rows.map((row) => parseOutput(ticketSummarySchema, toSummary(project, row, progress, rootIdea, this.tickets.now())));
   }
 
@@ -291,10 +293,10 @@ export class TicketsController {
       kind: "ticket.deleted",
       subjectType: "ticket",
       subjectId: id,
-      payload: { key: `${project.key}-${ticket.number}`, title: ticket.title },
+      payload: { key: formatTicketKey(project.key, ticket), title: ticket.title },
     });
     // O pai perdeu um filho (ADR 0068): a situação sai dos que ficaram; sem nenhum, ele guarda a última e volta a ser marcado à mão.
-    await this.tickets.deriveStatuses(tx, principal, project, [fresh.parentId], { causedBy: `${project.key}-${ticket.number}` });
+    await this.tickets.deriveStatuses(tx, principal, project, [fresh.parentId], { causedBy: formatTicketKey(project.key, ticket) });
   }
 
   @Put("tickets/:id/assignees/:personId")

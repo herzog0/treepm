@@ -3,7 +3,7 @@
  * do destino, o código decide o grupo e o Claude escreve o nome. Lógica sem banco: tudo entra por `ProposeInput`.
  * A falha de qualquer provedor nunca derruba a procura: vira `unavailable`.
  */
-import { descriptionExcerpt } from "@treepm/domain";
+import { descriptionExcerpt, compareTicketNumbers } from "@treepm/domain";
 import { affinityInputFits } from "./jev-affinity-judge.js";
 import { AssistantUnavailableError } from "./ports.js";
 import type { AffinityJudge, GroupNamer, TicketDraft } from "./ports.js";
@@ -16,9 +16,9 @@ export const AFFINITY_THRESHOLD = 0.7;
 export const PROPOSAL_TIMEOUT_MS = 20_000;
 
 export type ProposalSkip = "not_settled" | "no_loose_tickets" | "too_large" | "same_as_destination" | "invalid_name" | "unavailable";
-export type LooseTicket = { id: string; number: number; title: string; description: string };
+export type LooseTicket = { id: string; number: number; local: boolean; title: string; description: string };
 export type GroupProposalResult = {
-  groupProposal: { title: string; description: string; tickets: { id: string; number: number; title: string }[] } | null;
+  groupProposal: { title: string; description: string; tickets: { id: string; number: number; local: boolean; title: string }[] } | null;
   groupProposalSkipped: ProposalSkip | null;
 };
 export type ProposeInput = {
@@ -61,7 +61,7 @@ export async function proposeGroup(input: ProposeInput): Promise<GroupProposalRe
 }
 
 async function run(input: ProposeInput, signal: AbortSignal): Promise<GroupProposalResult> {
-  const loose = [...input.looseTickets].sort((a, b) => a.number - b.number);
+  const loose = [...input.looseTickets].sort(compareTicketNumbers);
   const view = (ticket: LooseTicket) => ({ title: ticket.title, descriptionExcerpt: descriptionExcerpt(ticket.description) });
   const { destination } = input;
   const affinityInput = {
@@ -95,7 +95,7 @@ async function run(input: ProposeInput, signal: AbortSignal): Promise<GroupPropo
     groupProposal: {
       title: title.data,
       description: description.data,
-      tickets: passed.map(({ id, number, title: ticketTitle }) => ({ id, number, title: ticketTitle })),
+      tickets: passed.map(({ id, number, local, title: ticketTitle }) => ({ id, number, local, title: ticketTitle })),
     },
     groupProposalSkipped: null,
   };

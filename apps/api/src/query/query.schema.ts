@@ -9,7 +9,7 @@ import { dependencyNeedSchema, ideaStageSchema, queuePlaceSchema, ticketStatusSc
 
 /** `null`: ticket comum; `root`: raiz de uma ideia, com o estágio; `inside`: parte de uma ideia, com o número da raiz (ADR 0042, 0043). */
 export const queryIdeaSchema = z
-  .union([z.strictObject({ kind: z.literal("root"), stage: ideaStageSchema }), z.strictObject({ kind: z.literal("inside"), rootNumber: z.number().int() })])
+  .union([z.strictObject({ kind: z.literal("root"), stage: ideaStageSchema }), z.strictObject({ kind: z.literal("inside"), rootNumber: z.number().int(), rootLocal: z.boolean() })])
   .nullable();
 export type QueryIdea = z.infer<typeof queryIdeaSchema>;
 /**
@@ -22,6 +22,8 @@ export const querySummarySchema = z.strictObject({
   id: z.string(),
   key: z.string(),
   number: z.number().int(),
+  /** Da série local (ADR 0074). */
+  local: z.boolean(),
   title: z.string(),
   descriptionExcerpt: z.string(),
   status: ticketStatusSchema,
@@ -86,8 +88,8 @@ export const queryTicketSchema = querySummarySchema.extend({
 export type QueryTicket = z.infer<typeof queryTicketSchema>;
 
 export const queryTicketPageSchema = queryListSchema.extend({
-  /** Número do último ticket da página, para pedir a seguinte (`after`); `null` quando não há mais. */
-  after: z.number().int().nullable(),
+  /** Número (e série) do último ticket da página, para pedir a seguinte (`after`); `null` quando não há mais. */
+  after: z.strictObject({ number: z.number().int(), local: z.boolean() }).nullable(),
 });
 export type QueryTicketPage = z.infer<typeof queryTicketPageSchema>;
 

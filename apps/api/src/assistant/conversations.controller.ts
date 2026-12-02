@@ -1,4 +1,4 @@
-import { descriptionExcerpt, mentionedKeys, scanTicketKeys } from "@treepm/domain";
+import { descriptionExcerpt, mentionedKeys, scanTicketKeys, formatTicketKey } from "@treepm/domain";
 import type { FusionRule } from "@treepm/domain";
 import {
   BadRequestException,
@@ -363,7 +363,7 @@ export class TicketConversationsController {
    * (fechada, apagada, permissão perdida) ou a gravação falha, o aviso vai ao registro e devolve `false` (também quando só a decisão sem a dúvida coube no banco); a resposta então não confirma
    * o destino nem faz pergunta (ADR 0054, adendo), porque a criação por `search` depende desta decisão.
    */
-  private async keepDecision(tenant: TenantRunner, id: string, snapshot: { projectId: string; tickets: readonly { id: string; number: number }[] }, outcome: Pick<PlacementOutcome, "uncertain" | "trace">, extras: DecisionExtras): Promise<boolean> {
+  private async keepDecision(tenant: TenantRunner, id: string, snapshot: { projectId: string; tickets: readonly { id: string; number: number; local: boolean }[] }, outcome: Pick<PlacementOutcome, "uncertain" | "trace">, extras: DecisionExtras): Promise<boolean> {
     try {
       const record = decisionOf(outcome, new Map(snapshot.tickets.map((t) => [t.id, t.number])), extras);
       const withDoubt = await tenant.run(async (tx, principal) => {
@@ -422,11 +422,11 @@ export class TicketConversationsController {
       const liveTree = (await loadPlacementTree(tx, conversation.projectId)).tickets;
       const live = new Set(liveTree.map((ticket) => ticket.id));
       const ids = (decision?.related ?? []).map((entry) => entry.ticketId).filter((ticketId) => live.has(ticketId));
-      const rows = ids.length === 0 ? [] : await tx.ticket.findMany({ where: { id: { in: ids }, projectId: conversation.projectId }, select: { id: true, number: true, title: true, description: true, status: true } });
+      const rows = ids.length === 0 ? [] : await tx.ticket.findMany({ where: { id: { in: ids }, projectId: conversation.projectId }, select: { id: true, number: true, local: true, title: true, description: true, status: true } });
       const byId = new Map(rows.map((row) => [row.id, row]));
       const related = ids.flatMap((ticketId) => {
         const row = byId.get(ticketId);
-        return row ? [{ id: row.id, key: `${project.key}-${row.number}`, title: row.title, excerpt: descriptionExcerpt(row.description), status: row.status }] : [];
+        return row ? [{ id: row.id, key: formatTicketKey(project.key, row), title: row.title, excerpt: descriptionExcerpt(row.description), status: row.status }] : [];
       });
       // O duplicado sai da árvore viva (já lida), não só dos relacionados: a procura das sugeridas também o evita.
       const duplicate = decision?.duplicateTicketId ? liveTree.find((ticket) => ticket.id === decision.duplicateTicketId) : undefined;
@@ -434,15 +434,15 @@ export class TicketConversationsController {
       const pathIds = new Set(decision?.chosenPath ?? []);
       const path = liveTree.filter((ticket) => pathIds.has(ticket.id));
       return {
-        ancestorKeys: new Set(path.map((ticket) => `${project.key}-${ticket.number}`)),
+        ancestorKeys: new Set(path.map((ticket) => formatTicketKey(project.key, ticket))),
         excludeIds: new Set(path.map((ticket) => ticket.id)),
         draft: { title: conversation.draftTitle, description: conversation.draftDescription ?? "", parts: childrenOf(conversation) },
         related,
-        duplicateKey: duplicate ? `${project.key}-${duplicate.number}` : null,
+        duplicateKey: duplicate ? formatTicketKey(project.key, duplicate) : null,
         projectKey: project.key,
         projectId: conversation.projectId,
         // A mesma leitura da árvore viva: a procura das tarefas sugeridas não lê mais nada do banco.
-        tree: liveTree.map(({ id: ticketId, number, title, description, status }) => ({ id: ticketId, number, title, description, status })),
+        tree: liveTree.map(({ id: ticketId, number, local, title, description, status }) => ({ id: ticketId, number, local, title, description, status })),
       };
     });
     const started = Date.now();
@@ -637,7 +637,7 @@ export class TicketConversationsController {
     // As ligações valem na mesma operação; uma que a regra de dependência recusar vira aviso, nunca derruba a criação.
     for (const link of resolved) {
       const from = link.de === "pai" ? ticket : kids[link.de];
-      const outcome = from ? await this.tickets.linkDependency(tx, principal, project, { id: from.id, number: from.number }, link.target) : "self";
+      const outcome = from ? await this.tickets.linkDependency(tx, principal, project, { id: from.id, number: from.number, local: from.local }, link.target) : "self";
       if (outcome === "cycle" || outcome === "self") warnings.push({ code: "link_discarded", de: link.de, dependeDe: link.key, reason: outcome });
     }
     await tx.ticketConversation.update({
@@ -733,7 +733,7 @@ export class TicketConversationsController {
         : (
             await tx.ticket.findMany({
               where: { projectId: project.id, number: { in: numbers.filter((entry) => entry.number <= 2_147_483_647).map((entry) => entry.number) } },
-              select: { number: true },
+              select: { number: true, local: true },
             })
           ).map((row) => row.number),
     );
@@ -760,14 +760,14 @@ export class TicketConversationsController {
       return Number.isInteger(number) && number >= 1 && number <= 2_147_483_647 ? number : null;
     };
     const numbers = [...new Set(links.flatMap((link) => numberOf(link.dependeDe) ?? []))];
-    const found = numbers.length === 0 ? [] : await tx.ticket.findMany({ where: { projectId: project.id, number: { in: numbers } }, select: { id: true, number: true } });
+    const found = numbers.length === 0 ? [] : await tx.ticket.findMany({ where: { projectId: project.id, number: { in: numbers } }, select: { id: true, number: true, local: true } });
     const byNumber = new Map(found.map((row) => [row.number, row]));
     // Só a árvore viva (sem ideias nem cancelados) pode ser alvo, como na procura.
     const live = found.length === 0 ? new Set<string>() : new Set((await loadPlacementTree(tx, project.id)).tickets.map((ticket) => ticket.id));
     // Um ticket não depende do próprio pai nem de um ancestral: a cadeia do pai escolhido para cima (uma consulta, só com ligações).
     const ancestors = links.length === 0 ? new Map<string, string | null>() : await this.tickets.ancestorLinks(tx, project, parentId);
     const seen = new Set<string>();
-    const resolved: { de: "pai" | number; key: string; target: { id: string; number: number } }[] = [];
+    const resolved: { de: "pai" | number; key: string; target: { id: string; number: number; local: boolean } }[] = [];
     for (const link of links) {
       const pair = `${link.de}>${link.dependeDe}`;
       if (seen.has(pair)) continue;

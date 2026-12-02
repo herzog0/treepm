@@ -73,7 +73,7 @@ async function readAll(seeded: Seeded) {
     list: await http(`/api/projects/${P()}/tickets`),
     detail: await http(`/api/tickets/${root}`),
     queryList: await service((tx, principal) => query.list(tx, principal, P(), { limit: 200 })),
-    queryTicket: await service((tx, principal) => query.ticket(tx, principal, P(), 1)),
+    queryTicket: await service((tx, principal) => query.ticket(tx, principal, P(), { number: 1, local: false })),
     queryOverview: await service((tx, principal) => query.overview(tx, principal, P())),
     querySearch: await service((tx, principal) => query.search(tx, principal, P(), "Ticket", { limit: 50 })),
     queryQueue: await service((tx, principal) => query.workQueue(tx, principal, P(), { limit: 50 })),

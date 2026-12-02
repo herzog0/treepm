@@ -19,3 +19,8 @@ ALTER TABLE "projects"
   ADD COLUMN "uses_local_series" BOOLEAN NOT NULL DEFAULT false,
   ADD COLUMN "next_local_ticket_number" INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE "projects" ADD CONSTRAINT "projects_next_local_ticket_number_check" CHECK (next_local_ticket_number >= 1);
+
+-- 3. Passar um ticket para a série local (ADR 0074, item 5) reescreve a chave antiga nas referências guardadas como texto no histórico
+--    (`causedBy`, `dependsOnKey` e afins): o número antigo vai ser reusado pela origem, e a leitura do histórico acha o ticket pelo
+--    número. A aplicação só inseria eventos; ganha UPDATE só na coluna `payload` (a tabela segue com RLS por `org_id`).
+GRANT UPDATE ("payload") ON TABLE activity_events TO treepm_app;

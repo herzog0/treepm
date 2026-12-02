@@ -1,6 +1,6 @@
 import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { TenantClient } from "@treepm/db";
-import { canBecomeIdea, canChangeIdeaStage } from "@treepm/domain";
+import { canBecomeIdea, canChangeIdeaStage, formatTicketKey, compareTicketNumbers } from "@treepm/domain";
 import type { IdeaStage } from "@treepm/domain";
 import { AuthorizationService } from "../access/authorization.service.js";
 import type { Principal } from "../access/principal.js";
@@ -16,7 +16,7 @@ import type { ProjectRow } from "./tickets.service.js";
 /** Ordem da lista de ideias: da mais adiantada para a descartada. */
 const STAGE_ORDER: Record<IdeaStage, number> = { ready: 0, refining: 1, new: 2, discarded: 3 };
 
-type IdeaRow = { id: string; number: number; parentId: string | null; status: string; ideaStage: IdeaStage | null };
+type IdeaRow = { id: string; number: number; local: boolean; parentId: string | null; status: string; ideaStage: IdeaStage | null };
 
 /** Ideias na árvore (ADR 0042): estágio, aceitar, descartar, transformar um ticket comum em ideia e a lista de ideias do projeto. */
 @Injectable()
@@ -36,7 +36,7 @@ export class IdeasService {
   }
 
   private async visibleTicket(tx: TenantClient, actor: Principal["actor"], id: string): Promise<{ project: ProjectRow; ticket: IdeaRow & { title: string } }> {
-    const found = await tx.ticket.findFirst({ where: { id }, select: { id: true, number: true, parentId: true, status: true, ideaStage: true, title: true, projectId: true } });
+    const found = await tx.ticket.findFirst({ where: { id }, select: { id: true, number: true, local: true, parentId: true, status: true, ideaStage: true, title: true, projectId: true } });
     if (!found) throw new NotFoundException("Ticket não encontrado.");
     const project = await tx.project.findFirst({ where: { id: found.projectId } });
     if (!project || !this.authorization.canView(actor, project)) throw new NotFoundException("Ticket não encontrado.");
@@ -94,7 +94,7 @@ export class IdeasService {
         kind: from === "discarded" ? "ticket.idea_reopened" : "ticket.idea_stage_changed",
         subjectType: "ticket",
         subjectId: id,
-        payload: { key: `${project.key}-${ticket.number}`, from, to },
+        payload: { key: formatTicketKey(project.key, ticket), from, to },
       });
     }
     return this.tickets.detailFor(tx, project, id, principal);
@@ -108,7 +108,7 @@ export class IdeasService {
   async accept(tx: TenantClient, principal: Principal, id: string): Promise<TicketPage> {
     const { project, ticket } = await this.lockedTicket(tx, principal, id, "triage");
     this.requireTriageable(ticket.ideaStage);
-    const key = `${project.key}-${ticket.number}`;
+    const key = formatTicketKey(project.key, ticket);
     // A ordem única das travas (ADR 0068, revisão 1): a raiz com a subárvore, que volta ao processo, e a subida do pai, num comando só.
     await this.tickets.lockTicketSet(tx, project, { ancestorsOf: [ticket.parentId], subtreeOf: [id] });
     const from = await this.lockedStage(tx, id);
@@ -130,7 +130,7 @@ export class IdeasService {
       kind: "ticket.idea_discarded",
       subjectType: "ticket",
       subjectId: id,
-      payload: { key: `${project.key}-${ticket.number}`, from },
+      payload: { key: formatTicketKey(project.key, ticket), from },
     });
     return this.tickets.detailFor(tx, project, id, principal);
   }
@@ -164,12 +164,12 @@ export class IdeasService {
     // Uma ideia não é trabalhada antes do aceite: o marcador do ticket e dos descendentes acaba (ADR 0043).
     await this.agentWork.clearSubtree(tx, principal, project, id, "idea");
     // O pai de fora perdeu um filho que contava (ADR 0068): a situação dele sai dos outros; sem nenhum, guarda a última.
-    await this.tickets.deriveStatuses(tx, principal, project, [ticket.parentId], { causedBy: `${project.key}-${ticket.number}` });
+    await this.tickets.deriveStatuses(tx, principal, project, [ticket.parentId], { causedBy: formatTicketKey(project.key, ticket) });
     await this.activity.record(tx, principal, {
       kind: "ticket.idea_registered",
       subjectType: "ticket",
       subjectId: id,
-      payload: { key: `${project.key}-${ticket.number}`, source: "transformed" },
+      payload: { key: formatTicketKey(project.key, ticket), source: "transformed" },
     });
     return this.tickets.detailFor(tx, project, id, principal);
   }
@@ -183,7 +183,7 @@ export class IdeasService {
     const [roots, ancestors] = await Promise.all([
       tx.ticket.findMany({
         where: { projectId, ideaStage: { not: null } },
-        select: { id: true, number: true, parentId: true, title: true, ideaStage: true, createdAt: true },
+        select: { id: true, number: true, local: true, parentId: true, title: true, ideaStage: true, createdAt: true },
       }),
       // O caminho de cada ideia, subindo de pai em pai só a partir das ideias: os títulos dos ancestrais, não os do projeto inteiro.
       tx.$queryRaw<{ origin: string; title: string }[]>`
@@ -207,11 +207,12 @@ export class IdeasService {
     const pathOf = (rootId: string): string[] => paths.get(rootId) ?? [];
     return roots
       .map((row) => ({ row, stage: ideaStageSchema.parse(row.ideaStage) }))
-      .sort((a, b) => STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || a.row.createdAt.getTime() - b.row.createdAt.getTime() || a.row.number - b.row.number)
+      .sort((a, b) => STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || a.row.createdAt.getTime() - b.row.createdAt.getTime() || compareTicketNumbers(a.row, b.row))
       .map(({ row, stage }) => ({
         id: row.id,
         number: row.number,
-        key: `${project.key}-${row.number}`,
+        local: row.local,
+        key: formatTicketKey(project.key, row),
         title: row.title,
         stage,
         path: pathOf(row.id),

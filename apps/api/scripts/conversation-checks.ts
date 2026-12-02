@@ -310,7 +310,7 @@ export async function checkElaborationWithLookup(
   const clean = sanitize(testCase, draft, raw);
   const tree = testCase.tree ?? [];
   if (tree.length === 0) return evaluate(testCase, raw, clean, clean.links);
-  const numbered = tree.map((entry) => ({ id: entry.key, number: Number(entry.key.split("-").pop()), title: entry.title, description: entry.excerpt, status: entry.status }));
+  const numbered = tree.map((entry) => ({ id: entry.key, number: Number(entry.key.split("-").pop()?.replace(/^L/, "")), local: /-L\d+$/.test(entry.key), title: entry.title, description: entry.excerpt, status: entry.status }));
   const found = await linkExistingSuggestions({ ...clean, tree: numbered, projectKey: "DEMO", duplicateKey: null, matcher });
   return evaluate(testCase, raw, found, clean.links);
 }

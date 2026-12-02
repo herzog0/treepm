@@ -5,9 +5,9 @@ import { FakeAffinityJudge, FakeGroupNamer } from "./assistant-fakes.js";
 
 const firm = { uncertain: false, stoppedEarly: null, scope: null };
 const loose = [
-  { id: "a", number: 7, title: "Senha esquecida", description: "Link de redefinição" },
-  { id: "b", number: 3, title: "Cor do botão", description: "" },
-  { id: "c", number: 5, title: "Reset por SMS", description: "Código por mensagem" },
+  { id: "a", number: 7, local: false, title: "Senha esquecida", description: "Link de redefinição" },
+  { id: "b", number: 3, local: false, title: "Cor do botão", description: "" },
+  { id: "c", number: 5, local: false, title: "Reset por SMS", description: "Código por mensagem" },
 ];
 const draft = { title: "Corrigir link de senha", description: "O link expira cedo" };
 
@@ -80,7 +80,7 @@ describe("proposeGroup — a afinidade", () => {
   });
 
   it("requisição grande demais: não chama provedor e o motivo é too_large", async () => {
-    const many = Array.from({ length: 400 }, (_, i) => ({ id: `t${i}`, number: i + 1, title: `Ticket ${i}`, description: "x".repeat(300) }));
+    const many = Array.from({ length: 400 }, (_, i) => ({ id: `t${i}`, number: i + 1, local: false, title: `Ticket ${i}`, description: "x".repeat(300) }));
     const { affinity, namer, run } = setup({ looseTickets: many });
     expect(await run()).toEqual({ groupProposal: null, groupProposalSkipped: "too_large" });
     expect(affinity.calls).toHaveLength(0);
@@ -93,7 +93,7 @@ describe("proposeGroup — a decisão", () => {
     const { affinity, namer, run } = setup();
     scores(affinity, { a: 0.7, b: 0.7000001, c: 0.2 });
     const out = await run();
-    expect(out.groupProposal?.tickets).toEqual([{ id: "b", number: 3, title: "Cor do botão" }]);
+    expect(out.groupProposal?.tickets).toEqual([{ id: "b", number: 3, local: false, title: "Cor do botão" }]);
     expect(namer.calls).toHaveLength(1);
   });
 
@@ -113,8 +113,8 @@ describe("proposeGroup — a decisão", () => {
         title: "Redefinição de senha",
         description: "Fluxos de senha.",
         tickets: [
-          { id: "c", number: 5, title: "Reset por SMS" },
-          { id: "a", number: 7, title: "Senha esquecida" },
+          { id: "c", number: 5, local: false, title: "Reset por SMS" },
+          { id: "a", number: 7, local: false, title: "Senha esquecida" },
         ],
       },
       groupProposalSkipped: null,
