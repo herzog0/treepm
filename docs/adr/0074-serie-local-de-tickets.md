@@ -1,7 +1,7 @@
 # 0074 — Série local: o ticket criado aqui não usa número da origem
 
 - **Data:** 2026-12-02
-- **Situação:** pedido de Teodoro em 2026-12-02 (`TREEPM-627`); desenho da coordenação por delegação ("faz o que tiver que fazer e não precisa pedir minha aprovação"); nada implementado. Completa a [ADR 0071](0071-regras-de-classificacao-ao-importar.md) (o número do ticket é o da origem; a importação cria pais) e respeita a [ADR 0034](0034-um-so-tipo-de-ticket-das-folhas-para-o-topo.md) (um só tipo de ticket).
+- **Situação:** pedido de Teodoro em 2026-12-02 (`TREEPM-627`); desenho da coordenação por delegação ("faz o que tiver que fazer e não precisa pedir minha aprovação"); implementado na branch `feat/serie-local` (duas rodadas; ver "Como ficou"). Completa a [ADR 0071](0071-regras-de-classificacao-ao-importar.md) (o número do ticket é o da origem; a importação cria pais) e respeita a [ADR 0034](0034-um-so-tipo-de-ticket-das-folhas-para-o-topo.md) (um só tipo de ticket).
 
 ## Contexto
 
@@ -105,4 +105,16 @@ Implementado na branch `feat/serie-local` (migration `0054_local_series`).
 - **Respostas.** Onde saía `number`, sai também `local`; `key` sai pronta do servidor. A página de ideias, o resumo do ticket, as listas e o `after` da paginação carregam a série.
 - **Tela.** Nenhum desenho novo; a chave pronta do servidor aparece onde a chave aparecia.
 
-**Fora desta entrega (ver o relatório):** a ferramenta local `placement:rebuild` ainda aceita só `--number` numérico; a cobertura de teste da recusa `ticket_has_origin` e das telas com chave local não foi escrita; a leitura por número em `linear-import.service.ts` (cursor de menções) segue só na série da origem, como a importação do produto.
+### Segunda rodada
+
+- **`ticket_has_origin` confere `TicketExternalRef`** (a ligação do ticket com a issue ou o projeto da origem). A primeira rodada olhava `ExternalItemRef`, que é de comentário, relação e etiqueta.
+- **A troca toca a versão do projeto** (ADR 0046): o mapa aberto se atualiza com a chave nova e as descrições reescritas.
+- **Textos que guardam a chave e são reescritos na troca:** descrição, título, nota de trabalho do agente, motivo de impedimento e motivo de adiantável, além do histórico (`activity_events.payload`). Ficam como estão: comentários, mensagens de conversa, texto de contribuição (texto de pessoa) e o resumo de ramo gerado (`BranchSummary`), que é refeito pelo marcador de conteúdo quando as descrições mudam.
+- **Histórico: `UPDATE` só na coluna `payload` de `activity_events`.** A tabela era só de inserção. A regra "nenhuma referência guardada pode passar a apontar para outro ticket" exige reescrever a chave antiga, porque o número antigo volta a ser livre para a origem; sem isso, um evento antigo passaria a apontar para o ticket que herdar o número. O papel da aplicação ganha `UPDATE ("payload")` e nada mais (não `kind`, assunto, autor nem data); a reescrita é por organização e só troca o valor JSON exato `"ABC-12"` (aspas incluídas), então `ABC-123`, `XABC-12` e `ABC-L12` não mudam. O evento `ticket.made_local` guarda a chave antiga de propósito.
+- **Pontos que montavam ou liam chave só pelo número, agora pela série:** o contexto do chat (caminho, filhos, dependências, relacionados, ordem), a lista de relacionados da procura, a decisão de lugar guardada (`local` nos candidatos, relacionados, pergunta de dúvida e `parentLocal`; decisão antiga sem o campo lê como da origem), as chaves desconhecidas e as ligações pedidas pelo assistente (`resolveLinks`; a regex do `dependeDe` aceita `L`), a chave da raiz de ideia, a lista de dependências do projeto, o desempate de ramos de código, as chaves dos erros de dependência aberta, a ordem de irmãos em rascunhos e em tickets criados pela conversa, e as consultas da categorização do Linear (inclusive a lista "a conferir", que não lia `local`).
+- **Cursor das menções da importação do Linear** (`linkMentions`): agora `série:número`, com a série da origem primeiro; o cursor antigo (só número) vale na série da origem. Antes a consulta nem selecionava `local`, e o ticket local ia para o reconciliador como se fosse da origem.
+- **Validação de chave no MCP:** `keyField` das leituras e as chaves das leituras de pessoas e conversas (`list_comments`, `get_ticket_history`) aceitam `L`. Na web, a menção `#ABC-L3` na descrição também.
+- **Ferramenta local de tickets:** `--number`, `--parent`, `--depends-on`, `--depends-on-deliver`, `--no-depends-on`, `--subtree`, `--scope` e `--ticket` aceitam `12`, `L3` ou a chave inteira (`ABC-L3`); `ticket-list --json` traz `local` e `parentKey`; o andamento do `summary-regenerate` guarda a referência com a série (arquivo antigo, só números, vale na origem).
+- **Resposta do MCP:** as leituras e escritas do MCP identificam o ticket só por `key` (nunca tiveram `number`), então `local` não aparece nelas; a letra `L` da chave é o sinal. `number` e `local` seguem nas rotas HTTP.
+
+**Fora desta entrega:** a importação do produto (ADR 0060) continua dando número em sequência e criando pai numerado, como a seção "O que fica de fora" já diz; a conferência visual das telas com chave local (card, árvore, página, barra do play) não foi feita, só por tipos e testes.
