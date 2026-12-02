@@ -2,13 +2,15 @@ import { describe, expect, it } from "vitest";
 import { relatedListing } from "../src/assistant/related-placement.js";
 import { decisionOf, decisionSchema } from "../src/assistant/placement-decision.js";
 import { TicketConversationsController } from "../src/assistant/conversations.controller.js";
+import { ConversationService } from "../src/assistant/conversation.service.js";
+import { AgentWorkService } from "../src/tickets/agent-work.service.js";
 import { LinearImportService } from "../src/linear/linear-import.service.js";
 import { TicketsService } from "../src/tickets/tickets.service.js";
 import { ideaViews } from "../src/tickets/tickets.service.js";
 import { readProjectDependencies } from "../src/tickets/project-dependencies.js";
 import { useHarness } from "./harness.js";
 import { asService } from "./service-door.js";
-import { ORG } from "./world.js";
+import { ORG, as } from "./world.js";
 
 // ADR 0074, segunda rodada: pontos que montavam ou liam chave só com o número.
 const h = useHarness();
@@ -123,5 +125,52 @@ describe("pontos com banco", () => {
       return controller.assemble(tx, project, conversation, []);
     });
     expect(built.unknownKeys).toEqual(["PRIV-L77"]);
+  });
+
+  it("ticketRefs do chat (cabeçalho, lista, card, MCP): a chave do ticket local sai com o L", async () => {
+    const local = await create({ local: true });
+    const conversations = h.app().get(ConversationService) as unknown as { ticketRefs: (tx: unknown, ids: string[]) => Promise<Map<string, { key: string }>> };
+    const refs = await asService(h.app(), "admin", ORG, (tx) => conversations.ticketRefs(tx, [local.id]));
+    expect(refs.get(local.id)?.key).toBe("PRIV-L1");
+  });
+
+  it("situação derivada do pai local: o evento automático leva a chave com o L", async () => {
+    const parent = await create({ local: true, title: "Pai" });
+    const child = await create({ title: "Filho", parentId: parent.id } as never);
+    const res = await h.call("PATCH", `/api/tickets/${child.id}`, as("admin"), { status: "done" });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const events = (await h.pool.query("select payload from activity_events where subject_id = $1 and kind = 'ticket.updated'", [parent.id])).rows;
+    expect(events.length).toBeGreaterThan(0);
+    expect(events.every((e) => e.payload.key === parent.key)).toBe(true);
+    expect(events.some((e) => String(e.payload.causedBy).startsWith("PRIV-L"))).toBe(true);
+  });
+
+  it("marcador de trabalho da IA encerrado ao arquivar o projeto: o evento do ticket local leva a chave com o L", async () => {
+    const local = await create({ local: true });
+    const person = (await h.pool.query("select id from people where org_id = $1 limit 1", [ORG])).rows[0].id as string;
+    await h.pool.query("update tickets set agent_work_started_at = now(), agent_work_until = now() + interval '1 hour', agent_work_person_id = $2, agent_work_note = 'x' where id = $1", [local.id, person]);
+    const before = Number((await h.pool.query("select count(*) from activity_events where subject_id = $1", [local.id])).rows[0].count);
+    await asService(h.app(), "admin", ORG, (tx, principal) => h.app().get(AgentWorkService).endForArchivedProject(tx, principal, P()));
+    const events = (await h.pool.query("select payload from activity_events where subject_id = $1 order by created_at", [local.id])).rows;
+    expect(events.length).toBeGreaterThan(before);
+    expect(events.at(-1)?.payload.key).toBe(local.key);
+  });
+
+  it("make_ticket_local em paralelo na mesma chave: uma troca, a outra é ticket_already_local, e os textos ficam na chave final", async () => {
+    const target = await create({ title: "Alvo" });
+    const citer = await create({ title: "Cita", description: `veja #${target.key}` });
+    const run = () =>
+      asService(h.app(), "admin", ORG, (tx, principal) => h.app().get(TicketsService).makeLocal(tx, principal, target.id)).then(
+        (made) => ({ ok: made }),
+        (error: { getResponse?: () => { code?: string } }) => ({ code: error.getResponse?.().code ?? String(error) }),
+      );
+    const results = await Promise.all([run(), run(), run()]);
+    expect(results.filter((r) => "ok" in r)).toHaveLength(1);
+    expect(results.filter((r) => "code" in r).every((r) => (r as { code: string }).code === "ticket_already_local")).toBe(true);
+    const finalRow = (await h.pool.query("select number, local from tickets where id = $1", [target.id])).rows[0];
+    expect(finalRow.local).toBe(true);
+    const finalKey = `PRIV-L${finalRow.number}`;
+    expect((await h.pool.query("select description from tickets where id = $1", [citer.id])).rows[0].description).toBe(`veja #${finalKey}`);
+    expect((await h.pool.query("select count(*)::int n from tickets where project_id = $1 and local", [P()])).rows[0].n).toBe(finalRow.number);
   });
 });
