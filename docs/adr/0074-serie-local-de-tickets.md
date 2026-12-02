@@ -1,0 +1,95 @@
+# 0074 — Série local: o ticket criado aqui não usa número da origem
+
+- **Data:** 2026-12-02
+- **Situação:** pedido de Teodoro em 2026-12-02 (`TREEPM-627`); desenho da coordenação por delegação ("faz o que tiver que fazer e não precisa pedir minha aprovação"); nada implementado. Completa a [ADR 0071](0071-regras-de-classificacao-ao-importar.md) (o número do ticket é o da origem; a importação cria pais) e respeita a [ADR 0034](0034-um-so-tipo-de-ticket-das-folhas-para-o-topo.md) (um só tipo de ticket).
+
+## Contexto
+
+- A ADR 0071 manda o ticket importado ter o número que tem na origem, e manda a importação criar pais (áreas, grupos) e tickets para o que espera gente de fora.
+- Esses tickets criados aqui recebiam o próximo número do projeto. Num projeto com 87 issues na origem, os pais ficaram de `ABC-88` em diante.
+- Dois defeitos:
+  - **Parecem da origem.** Quem conhece a ferramenta de origem lê `ABC-88` como uma issue de lá, e ela não existe. Teodoro: "eu não queria que você inventasse IDs do linear, eu queria que você criasse agrupadores locais".
+  - **Colidem.** A origem continua emitindo números. Dias depois ela criou a 88, e o número já estava ocupado aqui por um pai.
+- "Criar as issues primeiro, em ordem" (regra da 0071) só acerta o número quando a origem não tem buraco. Uma issue apagada lá desalinha tudo.
+- Teodoro ofereceu um tipo novo de nó, "só um agrupador local". A ADR 0034 acabou com o agrupador como tipo a pedido dele ("some agrupador, todo ticket pode ter filhos"), e a ADR 0068 já tirou do pai o trabalho próprio e a situação. Um tipo novo só mudaria a identificação. E nem tudo o que nasce aqui é pai: os tickets do que espera gente de fora são folhas com situação.
+
+## Decisão
+
+### 1. Duas séries de número por projeto
+
+- **Série da origem:** `ABC-12`. É a de sempre.
+- **Série local:** `ABC-L3`. Contador próprio do projeto, começando em 1.
+- A letra `L` antes do número é o que separa. Nenhuma ferramenta de origem conhecida emite identificador com letra depois do hífen, então a chave local nunca colide com uma issue de lá nem se parece com uma.
+- O ticket local é um ticket comum: pode ser pai ou folha, tem situação, dependências, prazo, etiquetas, lugar na fila. Não existe tipo "agrupador". Um pai criado na importação é um ticket local que tem filhos.
+- A série não muda o comportamento de nada. Só a chave.
+
+### 2. Quando o projeto tem série local
+
+- O projeto guarda se usa série local. Começa desligado, e projeto sem origem externa continua como é hoje: uma série só.
+- Liga sozinho, e não desliga, quando:
+  - o primeiro ticket local é criado (item 3);
+  - o primeiro ticket é passado para a série local (item 5).
+- Com a série local ligada:
+  - ticket criado sem número explícito é **local**, venha de onde vier (tela, conversa, lista, MCP);
+  - ticket criado com número explícito entra na série da origem com aquele número (item 4).
+
+### 3. Criar ticket local
+
+- Pelo MCP, `create_ticket` aceita `local: true`. Num projeto ainda sem série local, isso a liga.
+- Pela tela e pela conversa não há opção: seguem a regra do item 2.
+
+### 4. Criar ticket com o número da origem
+
+- Pelo MCP, `create_ticket` aceita `number`. Só vale em projeto com série local ligada; fora disso, erro `number_requires_local_series`.
+- Número já em uso: erro `number_in_use`. Número fora de 1 a 2.147.483.647: erro de validação.
+- Não exige ordem nem sequência: buraco na origem vira buraco aqui.
+- `local` e `number` juntos: erro de validação.
+- Quem importa cria os pais locais primeiro (o que liga a série) e depois cada issue com o seu número. A regra "issues primeiro, em ordem" da ADR 0071 deixa de ser necessária.
+
+### 5. Passar um ticket para a série local
+
+- Pelo MCP, com token de escrita: `make_ticket_local {key}`. Serve para consertar projeto importado antes desta ADR.
+- O ticket ganha o próximo número local e libera o número antigo. O id interno não muda, então pai, filhos, dependências, marcas, comentários e histórico ficam.
+- Recusa: ticket já local (`ticket_already_local`); ticket ligado a um item da origem pela importação do produto (`ticket_has_origin`).
+- **Nenhuma referência guardada pode passar a apontar para outro ticket.** O número antigo vai ser reusado pela origem. Na mesma transação:
+  - a chave antiga é trocada pela nova nas descrições dos tickets do projeto que a citam;
+  - idem nas referências de chave guardadas como texto no histórico (por exemplo `causedBy`).
+- Comentários e mensagens de conversa não são reescritos: são texto de pessoa. Uma chave antiga citada ali passa a apontar para o ticket que herdar o número. Limite conhecido.
+- Fica um evento no histórico do ticket com a chave antiga e a nova.
+- Não existe o caminho de volta (local para origem).
+
+### 6. A chave local em todo lugar
+
+A chave `ABC-L3` vale onde `ABC-12` vale:
+
+- menção em descrição, comentário e conversa;
+- parâmetros do MCP (`key`, `under`, `parent`, `after`, `dependsOn`) e respostas;
+- ferramentas do assistente;
+- busca (pela chave e por `L3`);
+- histórico;
+- ferramenta local de tickets;
+- card do mapa, árvore explodida, página do ticket, barra do play, listas.
+
+Vínculo com branch e PR do GitHub pelo nome: vale `abc-l3`, como vale `abc-12`.
+
+Onde o número desempata uma ordem (irmãos, fila, listas), a série da origem vem antes da local, e dentro de cada série vale o número.
+
+O número que sai pelas respostas (`number`) continua existindo; ganha ao lado `local: true|false`. Quem identifica ticket deve usar `key`.
+
+### 7. Tela
+
+- Nenhum desenho novo: a chave local aparece onde a chave aparece.
+- Nada de selo "local" nem cor própria. A letra na chave basta.
+
+## O que fica de fora
+
+- **A importação do produto** (ADR 0060) continua dando número em sequência e criando pai numerado para projeto da origem. Passar a usar o número da origem e a série local entra com o trabalho de fazer a importação seguir a ADR 0071. Há um caso a desenhar ali: origem com mais de um time no mesmo projeto, em que o número não é único.
+- **Sincronização de volta para a origem:** ticket local nunca é criado na origem. Já era assim para ticket sem vínculo.
+- **Reescrever comentários e conversas** na passagem para a série local.
+- **Opção na tela** para escolher a série ao criar.
+
+## Consequências
+
+- Num projeto com série local, o ticket que alguém cria à mão sai como `ABC-L9`. É coerente (ele não existe na origem), mas é novidade para quem cria.
+- Um pai local que perde todos os filhos vira folha e entra na fila como trabalho. É a regra geral da ADR 0068; quem não quer, apaga o pai vazio.
+- A chave deixa de ser "projeto, hífen, número" em todo o código: quem lê ou monta chave passa por um lugar só.
