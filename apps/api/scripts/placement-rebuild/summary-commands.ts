@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { TicketCommandError, call, failure, listRows, resolveNumber } from "./ticket-commands.js";
+import { compareTicketNumbers } from "@treepm/domain";
+import { TicketCommandError, call, failure, listRows, refOfRow, resolveNumber } from "./ticket-commands.js";
+import type { TicketRef } from "./ticket-commands.js";
 import type { Row, TicketContext } from "./ticket-commands.js";
 
 /**
@@ -9,14 +11,14 @@ import type { Row, TicketContext } from "./ticket-commands.js";
  * `summary-regenerate` não tem efeito (a rota só devolve o texto montado); ele fica para não quebrar quem o chama.
  */
 export type SummaryContext = TicketContext & { sleep: (ms: number) => Promise<void>; /** Pasta do andamento do `--subtree` e do `--all` (para o `--resume`). */ dir?: string };
-export type SummaryRegenerateInput = { number?: number; subtree?: number; all?: boolean; dryRun?: boolean; resume?: boolean };
+export type SummaryRegenerateInput = { number?: TicketRef; subtree?: TicketRef; all?: boolean; dryRun?: boolean; resume?: boolean };
 
 type SummaryView = { summary: { text: string; source: string; updatedAt?: string; built?: boolean } | null };
 
 /** Tentativas de um ticket quando a API pede para esperar (429). */
 const MAX_RATE_LIMIT_WAITS = 5;
 
-export async function summaryShowCommand(ctx: SummaryContext, number: number): Promise<void> {
+export async function summaryShowCommand(ctx: SummaryContext, number: TicketRef): Promise<void> {
   const ticket = await resolveNumber(ctx, await listRows(ctx), number);
   const view = await call<SummaryView>("ler resumo", ctx, "GET", `/tickets/${ticket.id}/summary`);
   if (!view.summary) {
@@ -43,7 +45,7 @@ async function regenerateOne(ctx: SummaryContext, ticket: Row): Promise<void> {
 }
 
 /** Tickets com filhos dentro de `rootNumber` (inclusive), ou do projeto todo; do mais fundo para o topo, irmãos pelo número. */
-function regenerationOrder(rows: readonly Row[], rootNumber: number | null): { row: Row; depth: number }[] {
+function regenerationOrder(rows: readonly Row[], rootRef: TicketRef | null): { row: Row; depth: number }[] {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const hasChildren = new Set(rows.flatMap((row) => (row.parentId === null ? [] : [row.parentId])));
   const depthOf = (row: Row): number => {
@@ -57,14 +59,15 @@ function regenerationOrder(rows: readonly Row[], rootNumber: number | null): { r
     }
     return false;
   };
-  const rootId = rootNumber === null ? null : (rows.find((row) => row.number === rootNumber)?.id ?? null);
+  const rootId = rootRef === null ? null : (rows.find((row) => refOfRow(row) === rootRef)?.id ?? null);
   return rows
     .filter((row) => hasChildren.has(row.id) && (rootId === null || insideRoot(row, rootId)))
     .map((row) => ({ row, depth: depthOf(row) }))
-    .sort((a, b) => b.depth - a.depth || a.row.number - b.row.number);
+    .sort((a, b) => b.depth - a.depth || compareTicketNumbers({ number: a.row.number, local: a.row.local ?? false }, { number: b.row.number, local: b.row.local ?? false }));
 }
 
-type Progress = { order: number[]; done: number[] };
+/** O andamento guarda a referência de cada ticket (`12` ou `L3`; arquivo antigo só tem números, da série da origem). */
+type Progress = { order: TicketRef[]; done: TicketRef[] };
 
 export async function summaryRegenerateCommand(ctx: SummaryContext, input: SummaryRegenerateInput): Promise<void> {
   const rows = await listRows(ctx);
@@ -75,12 +78,12 @@ export async function summaryRegenerateCommand(ctx: SummaryContext, input: Summa
     return;
   }
   const scope = input.all ? "all" : `subtree-${input.subtree}`;
-  const root = input.all ? null : await resolveNumber(ctx, rows, input.subtree as number);
-  const byNumber = new Map(rows.map((row) => [row.number, row]));
+  const root = input.all ? null : await resolveNumber(ctx, rows, input.subtree as TicketRef);
+  const byNumber = new Map(rows.map((row) => [refOfRow(row), row]));
   const statePath = ctx.dir === undefined ? null : join(ctx.dir, `summary-regenerate-${ctx.project}-${scope}.json`);
 
   if (input.dryRun) {
-    const planned = regenerationOrder(rows, root?.number ?? null);
+    const planned = regenerationOrder(rows, root ? refOfRow(root) : null);
     for (const { row, depth } of planned) ctx.log(`${row.key} (nível ${depth})`);
     ctx.log(`${planned.length} tickets, nada foi regenerado (--dry-run).`);
     return;
@@ -92,12 +95,12 @@ export async function summaryRegenerateCommand(ctx: SummaryContext, input: Summa
     progress = JSON.parse(readFileSync(statePath, "utf8")) as Progress;
     ctx.log(`Retomando: ${progress.done.length} de ${progress.order.length} já feitos.`);
   } else {
-    const planned = regenerationOrder(rows, root?.number ?? null);
+    const planned = regenerationOrder(rows, root ? refOfRow(root) : null);
     if (planned.length === 0) {
       ctx.log(`${root ? root.key : "O projeto"} não tem filhos: nada a regenerar.`);
       return;
     }
-    progress = { order: planned.map(({ row }) => row.number), done: [] };
+    progress = { order: planned.map(({ row }) => refOfRow(row)), done: [] };
   }
   const save = (): void => {
     if (statePath === null || ctx.dir === undefined) return;

@@ -75,7 +75,7 @@ export class TicketDraftService {
     }
     const rows = await tx.ticket.findMany({
       where: { projectId, parentId: scopeId ?? null, children: { some: {} } },
-      orderBy: { number: "asc" },
+      orderBy: [{ local: "asc" }, { number: "asc" }],
       take: MAX_GROUP_TITLES,
       select: { title: true },
     });

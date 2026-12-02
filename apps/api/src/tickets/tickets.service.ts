@@ -120,13 +120,13 @@ export function ideaViews(
   rows: readonly { id: string; number: number; local: boolean; parentId: string | null; status: string; ideaStage?: string | null }[],
 ): Map<string, TicketIdea> {
   const nodes = toNodes(rows);
-  const numberOf = new Map(rows.map((row) => [row.id, row.number] as const));
+  const numberOf = new Map(rows.map((row) => [row.id, row] as const));
   const stageOf = new Map(nodes.map((node) => [node.id, node.ideaStage ?? null] as const));
   const views = new Map<string, TicketIdea>();
   for (const [id, rootId] of ideaRootsOf(nodes)) {
     const stage = stageOf.get(id);
     if (id === rootId && stage) views.set(id, { root: true, stage });
-    else views.set(id, { root: false, rootId, rootKey: `${project.key}-${numberOf.get(rootId) ?? 0}` });
+    else views.set(id, { root: false, rootId, rootKey: formatTicketKey(project.key, numberOf.get(rootId) ?? { number: 0, local: false }) });
   }
   return views;
 }
@@ -439,7 +439,7 @@ export class TicketsService {
       select: { to: { select: { number: true, local: true } } },
     });
     if (open.length === 0) return;
-    const keys = open.map((relation) => relation.to.number).sort((a, b) => a - b).map((number) => `${project.key}-${number}`);
+    const keys = open.map((relation) => relation.to).sort(compareTicketNumbers).map((to) => formatTicketKey(project.key, to));
     throw new ConflictException({
       code: "ticket_has_open_delivery_dependencies",
       message: `Este ticket só pode ser concluído quando ${keys.join(", ")} ficar pronto.`,
@@ -460,7 +460,7 @@ export class TicketsService {
       select: { to: { select: { number: true, local: true } } },
     });
     if (open.length === 0) return;
-    const keys = open.map((relation) => relation.to.number).sort((a, b) => a - b).map((number) => `${project.key}-${number}`);
+    const keys = open.map((relation) => relation.to).sort(compareTicketNumbers).map((to) => formatTicketKey(project.key, to));
     throw new ConflictException({
       code: "ticket_started_early_has_open_dependencies",
       message: `Este ticket começou antes de ${keys.join(", ")}; ele só pode ser concluído quando ${keys.length === 1 ? "esse ticket ficar pronto" : "esses tickets ficarem prontos"}.`,

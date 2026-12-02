@@ -2898,14 +2898,18 @@ export class LinearImportService {
    * tamanho do projeto. Devolve o cursor do próximo passo, ou `null` ao terminar.
    */
   private async linkMentions(tx: TenantClient, project: ProjectRow, run: RunRow): Promise<string | null> {
-    const after = run.cursor === null ? 0 : Number(run.cursor);
+    // O cursor é a posição `série:número` (ADR 0074): a série da origem vem antes da local, e `L3` é o número da local. Cursor antigo (só o número) vale na série da origem.
+    const [cursorSeries, cursorNumber] = run.cursor?.includes(":") ? run.cursor.split(":") : ["0", run.cursor ?? "0"];
+    const after = Number(cursorNumber);
+    const afterLocal = cursorSeries === "1";
     const batch = await tx.$queryRaw<{ id: string; number: number; local: boolean }[]>`
-      select t.id, t.number from tickets t join ticket_external_refs r on r.org_id = t.org_id and r.ticket_id = t.id
-       where t.org_id = ${project.orgId} and t.project_id = ${project.id}::uuid and t.number > ${Number.isFinite(after) ? after : 0}::int
-       order by t.number limit ${batchOf(run, MENTIONS_BATCH)}`;
+      select t.id, t.number, t.local from tickets t join ticket_external_refs r on r.org_id = t.org_id and r.ticket_id = t.id
+       where t.org_id = ${project.orgId} and t.project_id = ${project.id}::uuid
+         and (t.local::int, t.number) > (${afterLocal ? 1 : 0}::int, ${Number.isFinite(after) ? after : 0}::int)
+       order by t.local, t.number limit ${batchOf(run, MENTIONS_BATCH)}`;
     if (batch.length === 0) return null;
     await this.tickets.backfillMentionsTo(tx, project, batch);
     await touchProjectVersion(tx, project.id);
-    return batch.length < batchOf(run, MENTIONS_BATCH) ? null : String((batch[batch.length - 1] as { number: number }).number);
+    return batch.length < batchOf(run, MENTIONS_BATCH) ? null : (({ local, number }) => `${local ? 1 : 0}:${number}`)(batch[batch.length - 1] as { number: number; local: boolean });
   }
 }

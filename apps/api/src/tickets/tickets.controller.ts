@@ -83,7 +83,7 @@ export class TicketsController {
     }
     const rows = await readSummaryRows(tx, projectId); // trecho da descrição e pessoas em uma consulta por projeto
     const linearKeys = await readLinearKeys(tx, projectId); // as chaves do Linear (e antigas) dos tickets com origem: só esta lista as leva
-    const dependencies = await readProjectDependencies(tx, projectId, new Map(rows.map((row) => [row.id, row.number] as const)));
+    const dependencies = await readProjectDependencies(tx, projectId, new Map(rows.map((row) => [row.id, { number: row.number, local: row.local }] as const)));
     const progress = ticketProgress(toNodes(rows));
     const ideas = ideaViews(project, rows);
     const now = this.tickets.now();

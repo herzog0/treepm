@@ -5,6 +5,8 @@
  */
 
 import type { DoubtRun } from "./doubt.js";
+import { parseTicketRef } from "./ticket-commands.js";
+import type { TicketRef } from "./ticket-commands.js";
 import { PRIORITY_MAX, PRIORITY_MIN, isValidPriority } from "@treepm/domain";
 
 // ---- tipos -----------------------------------------------------------------------------------------------------
@@ -361,11 +363,11 @@ export type CliOptions = {
   /** `ticket-create` e `ticket-update`: arquivo cujo conteúdo é a descrição. */
   descriptionFile?: string;
   /** `ticket-create` e `ticket-update`: número do ticket pai no projeto. */
-  parent?: number;
+  parent?: TicketRef;
   /** `ticket-create` e `ticket-update`: situação do ticket. */
   status?: TicketStatus;
   /** `ticket-update`: número do ticket a mudar. */
-  number?: number;
+  number?: TicketRef;
   /** `ticket-update`: move o ticket para a raiz. */
   root?: boolean;
   /** `ticket-create`: cria uma ideia (ADR 0042). */
@@ -381,17 +383,17 @@ export type CliOptions = {
   /** `ticket-update`: prioridade do ticket, inteiro de -999 a 999 (ADR 0047). */
   priority?: number;
   /** `ticket-update`: o ticket passa a depender deste número (ADR 0037). */
-  dependsOn?: number;
+  dependsOn?: TicketRef;
   /** `ticket-update`: remove a dependência deste número. */
-  noDependsOn?: number;
+  noDependsOn?: TicketRef;
   /** `ticket-update`: o ticket passa a depender deste número "para entregar" (ADR 0068); `dependsOn` é "para começar". */
-  dependsOnDeliver?: number;
+  dependsOnDeliver?: TicketRef;
   /** `ticket-update`: marca o impedimento com este motivo (ADR 0068, seção 5). */
   impediment?: string;
   /** `ticket-update`: limpa o impedimento. */
   noImpediment?: boolean;
   /** `summary-regenerate`: regenera os tickets com filhos dentro deste número, das folhas para o topo. */
-  subtree?: number;
+  subtree?: TicketRef;
   /** `summary-regenerate`: o mesmo para o projeto inteiro. */
   all?: boolean;
   /** `summary-regenerate`: só lista a ordem. */
@@ -399,7 +401,7 @@ export type CliOptions = {
   /** `chat-show`: o Meu chat. */
   general?: boolean;
   /** `chat-show`: número do ticket (com `--project`) cuja conversa principal é lida. */
-  ticket?: number;
+  ticket?: TicketRef;
   /** `chat-show`: o id de uma thread. */
   thread?: string;
   /** `conversation-dry-run`: arquivo com o texto do pedido. */
@@ -407,7 +409,7 @@ export type CliOptions = {
   /** `case-run`: o arquivo do caso de medição (ADR 0052). */
   caseFile?: string;
   /** `conversation-dry-run`: número do ticket usado como escopo da procura. */
-  scope?: number;
+  scope?: TicketRef;
   /** `triage-measure`: arquivo com os pares extras (`--pairs arquivo.json`). */
   pairsFile?: string;
   /** `triage-measure`: arquivo onde gravar tudo (`--json arquivo`). */
@@ -552,15 +554,15 @@ const usage = `Comandos: ${COMMANDS.join(", ")}.
   pairs          --dir [--org <organização, obrigatório sem --fake-providers>] [--variant <nome>] [--limit N] [--repeats N] [--resume] [--fake-providers]
   report --pairs --dir [--variant <nome>]
   ticket-list    --org --user --project [--json]
-  ticket-create  --org --user --project --title <texto> [--description-file <caminho>] [--parent <número>] [--status <situação> | --idea]
-  ticket-update  --org --user --project --number <número> [--status <situação>] [--title <texto>] [--description-file <caminho>] [--parent <número> | --root] [--idea-stage <new|refining|ready>] [--priority <-999 a 999>] [--depends-on <número> | --depends-on-deliver <número> | --no-depends-on <número>] [--impediment <motivo> | --no-impediment]
+  ticket-create  --org --user --project --title <texto> [--description-file <caminho>] [--parent <número|L3|ABC-L3>] [--status <situação> | --idea]
+  ticket-update  --org --user --project --number <número|L3|ABC-L3> [--status <situação>] [--title <texto>] [--description-file <caminho>] [--parent <número|L3|ABC-L3> | --root] [--idea-stage <new|refining|ready>] [--priority <-999 a 999>] [--depends-on <número> | --depends-on-deliver <número> | --no-depends-on <número>] [--impediment <motivo> | --no-impediment]
                  ou, sozinho no comando (uma coisa por vez): --idea-accept | --idea-discard | --idea-make
   relations-rebuild --org --user --project
-  ticket-show    --org --user --project --number <número>   (detalhe em JSON)
+  ticket-show    --org --user --project --number <número|L3|ABC-L3>   (detalhe em JSON)
   test-person-create --org --user --name <nome>   (cria uma pessoa de teste, ADR 0057)
   test-person-list   --org --user   (as pessoas de teste da organização, em JSON)
-  summary-show   --org --user --project --number <número>
-  summary-regenerate --org --user --project (--number <número> | --subtree <número> | --all) [--dry-run] [--resume] [--dir <pasta do andamento>] [--fake-providers]
+  summary-show   --org --user --project --number <número|L3|ABC-L3>
+  summary-regenerate --org --user --project (--number <número|L3|ABC-L3> | --subtree <número> | --all) [--dry-run] [--resume] [--dir <pasta do andamento>] [--fake-providers]
   chat-show      --org --user (--general | --ticket <número> --project <id> | --thread <id>)   (só leitura: as mensagens e as threads da conversa do usuário, ADR 0056)
   conversation-dry-run --org --user --project --text-file <caminho> [--scope <número>] [--fake-providers]   (não cria ticket)
   embeddings-status  --org --user --project   (só números: tickets vivos, vetores em dia, desatualizados e faltando; ADR 0053)
@@ -601,8 +603,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
       if (!Number.isInteger(parsed) || parsed < 0) return fail(`${flag} deve ser um número inteiro.`);
       options[key] = parsed;
     } else if (key === "parent" || key === "number" || key === "dependsOn" || key === "noDependsOn" || key === "dependsOnDeliver" || key === "subtree" || key === "scope" || key === "ticket") {
-      const parsed = Number(value);
-      if (!Number.isInteger(parsed) || parsed < 1) return fail(`${flag} deve ser o número de um ticket (inteiro maior que zero).`);
+      const parsed = parseTicketRef(value);
+      if (parsed === null) return fail(`${flag} deve ser o número de um ticket (inteiro maior que zero), \`L3\` para a série local, ou a chave inteira (ABC-12, ABC-L3).`);
       options[key] = parsed;
     } else if (key === "maxDistance") {
       const parsed = Number(value);

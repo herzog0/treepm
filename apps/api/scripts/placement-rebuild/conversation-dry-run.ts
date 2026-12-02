@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { TicketCommandError, call, listRows, resolveNumber } from "./ticket-commands.js";
+import type { TicketRef } from "./ticket-commands.js";
 import type { Row, TicketContext } from "./ticket-commands.js";
 import { answerByGabarito } from "./doubt.js";
 import type { DoubtRun, QuestionView } from "./doubt.js";
@@ -10,7 +11,7 @@ import type { DoubtRun, QuestionView } from "./doubt.js";
  * escreve resumo nenhum (o texto do ramo é montado na hora) e a decisão dela fica guardada com a conversa: o comando a lê
  * ANTES de descartar a conversa e a imprime em `probabilities`, com as chaves dos tickets no lugar dos ids.
  */
-export type ConversationDryRunInput = { textFile: string; scope?: number };
+export type ConversationDryRunInput = { textFile: string; scope?: TicketRef };
 
 type Draft = { title: string; description: string; children: { title: string; description: string }[]; idea: boolean } | null;
 type Conversation = { id: string; draft: Draft; ready: boolean };

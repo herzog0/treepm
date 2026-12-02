@@ -23,7 +23,7 @@ import type { TicketNumber } from "@treepm/domain";
  * comentário, evento ou mensagem vai para log.
  */
 
-const KEY = z.string().trim().max(32, "Ticket key is too long.").regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]{1,9}$/, "Ticket key must look like PROJ-123.");
+const KEY = z.string().trim().max(32, "Ticket key is too long.").regex(/^[A-Za-z][A-Za-z0-9]{1,9}-L?[0-9]{1,9}$/i, "Ticket key must look like PROJ-123 (or PROJ-L3 for a local ticket).");
 const AFTER = z.string().max(600, "Invalid cursor.").describe("The `next` value of the previous page; omit for the first page.");
 const LIMIT = (def: number) => z.number().int().min(1).max(50).optional().describe(`Page size (default ${def}, at most 50). A page can be shorter when the answer gets too large; \`next\` always continues from the last item returned.`);
 
@@ -231,7 +231,7 @@ function linearChangeOut(change: LinearChange, c: HistoryContext): LinearChangeO
 }
 type FieldsOf = { [K in ActivityEntry["type"]]: (entry: Entry<K>, context: HistoryContext) => Record<string, HistoryValue> };
 const area = (entry: { area: { name: string } | null }, c: HistoryContext) => ({ area: entry.area ? c.text(entry.area.name) : null });
-const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]{1,9}$/;
+const TICKET_KEY = /^[A-Za-z][A-Za-z0-9]{1,9}-L?[0-9]{1,9}$/i;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 /**

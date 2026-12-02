@@ -1,5 +1,6 @@
 import type { Prisma, TenantClient } from "@treepm/db";
 import { z } from "zod";
+import type { TicketNumber } from "@treepm/domain";
 import type { PlacementOutcome } from "./placement-search.js";
 import type { PlacementRule } from "./related-placement.js";
 
@@ -16,14 +17,16 @@ export const decisionLevelSchema = z
     level: z.number().int().min(1),
     parentId: id.nullable(),
     parentNumber: z.number().int().nullable(),
+    /** Série do `parentNumber` (ADR 0074); decisão antiga, sem o campo, é da série da origem. */
+    parentLocal: z.boolean().default(false),
     result: z.enum(["descended", "band", "below_low", "no_candidates", "too_large"]),
     belongs: probability.nullable(),
-    candidates: z.array(z.object({ ticketId: id, number: z.number().int(), probability }).strict()),
+    candidates: z.array(z.object({ ticketId: id, number: z.number().int(), local: z.boolean().default(false), probability }).strict()),
   })
   .strict();
 
 /** Um relacionado da decisão (ADR 0052, fatia 2): só o id, o número e as duas probabilidades do Jev. */
-export const decisionRelatedSchema = z.object({ ticketId: id, number: z.number().int(), sameSubject: probability, sameRequest: probability }).strict();
+export const decisionRelatedSchema = z.object({ ticketId: id, number: z.number().int(), local: z.boolean().default(false), sameSubject: probability, sameRequest: probability }).strict();
 
 /** O diagnóstico do passo de vetor (ADR 0053): só números e um código curto. */
 export const semanticDiagnosticsSchema = z
@@ -70,7 +73,7 @@ export const doubtRecordSchema = z
         level: z.number().int().min(1),
         kind: z.enum(["fit", "which", "root", "related", "interrupted"]),
         parentId: id.nullable(),
-        options: z.array(z.object({ ticketId: id, number: z.number().int(), probability: probability.nullable() }).strict()),
+        options: z.array(z.object({ ticketId: id, number: z.number().int(), local: z.boolean().default(false), probability: probability.nullable() }).strict()),
       })
       .strict()
       .nullable(),
@@ -113,8 +116,8 @@ export type DecisionExtras = {
 };
 
 /** Do resultado da procura para o registro: `numberOf` dá o número de cada ticket (ids que não estão no mapa viram erro). */
-export function decisionOf(outcome: Pick<PlacementOutcome, "uncertain" | "trace">, numberOf: ReadonlyMap<string, number>, extras?: DecisionExtras): PlacementDecisionRecord {
-  const number = (ticketId: string): number => {
+export function decisionOf(outcome: Pick<PlacementOutcome, "uncertain" | "trace">, numberOf: ReadonlyMap<string, TicketNumber>, extras?: DecisionExtras): PlacementDecisionRecord {
+  const number = (ticketId: string): TicketNumber => {
     const found = numberOf.get(ticketId);
     if (found === undefined) throw new Error("ticket do rastro fora da árvore lida");
     return found;
@@ -129,12 +132,13 @@ export function decisionOf(outcome: Pick<PlacementOutcome, "uncertain" | "trace"
     levels: trace.steps.map((step) => ({
       level: step.level,
       parentId: step.parentId,
-      parentNumber: step.parentId === null ? null : number(step.parentId),
+      parentNumber: step.parentId === null ? null : number(step.parentId).number,
+      parentLocal: step.parentId === null ? false : number(step.parentId).local,
       result: step.result,
       belongs: step.belongs,
-      candidates: step.candidates.map((candidate) => ({ ticketId: candidate.ticketId, number: number(candidate.ticketId), probability: candidate.probability })),
+      candidates: step.candidates.map((candidate) => ({ ticketId: candidate.ticketId, number: number(candidate.ticketId).number, local: number(candidate.ticketId).local, probability: candidate.probability })),
     })),
-    related: (extras?.related ?? []).map((entry) => ({ ticketId: entry.id, number: number(entry.id), sameSubject: entry.sameSubject, sameRequest: entry.sameRequest })),
+    related: (extras?.related ?? []).map((entry) => ({ ticketId: entry.id, number: number(entry.id).number, local: number(entry.id).local, sameSubject: entry.sameSubject, sameRequest: entry.sameRequest })),
     duplicateTicketId: extras?.duplicateId ?? null,
     rule: extras?.rule ?? null,
     triage: extras?.triage ?? null,

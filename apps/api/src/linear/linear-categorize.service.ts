@@ -111,7 +111,7 @@ export class LinearCategorizeService {
          and (t.parent_id is null or not exists (select 1 from ticket_external_refs p where p.org_id = t.org_id and p.ticket_id = t.parent_id and p.provider = ${PROVIDER}))
          and t.status not in ('done', 'cancelled') and t.idea_stage is null
          and not exists (select 1 from external_categorize_items i where i.org_id = t.org_id and i.ticket_id = t.id and i.state in ('placed', 'to_check', 'kept'))
-       order by r.first_imported_at, t.number`;
+       order by r.first_imported_at, t.local, t.number`;
     return rows.filter((row) => live.has(row.id));
   }
 
@@ -314,7 +314,7 @@ export class LinearCategorizeService {
         verdict = proposal.groupProposal ? { kind: "review", path: guess } : { kind: "move", targetId: target, path: guess };
       }
       const doubt: DoubtRecord = { draftMark: mark(draftText.title, ticket.description), confirmed: searched.doubt === null, startId: null, question: null };
-      const record = decisionOf({ uncertain: searched.doubt !== null ? true : searched.outcome.uncertain, trace: searched.outcome.trace }, new Map(snapshot.tickets.map((t) => [t.id, t.number])), {
+      const record = decisionOf({ uncertain: searched.doubt !== null ? true : searched.outcome.uncertain, trace: searched.outcome.trace }, new Map(snapshot.tickets.map((t) => [t.id, { number: t.number, local: t.local }])), {
         related: searched.picked.related,
         duplicateId: searched.picked.duplicate?.id ?? null,
         rule: searched.rule,
@@ -434,9 +434,9 @@ export class LinearCategorizeService {
   private async toCheckRows(tx: TenantClient, orgId: string, projectId: string): Promise<{ ticket_id: string; number: number; local: boolean; title: string; suggested_path: string[] }[]> {
     // Sai da lista quem a pessoa marcou como conferido e quem ela moveu depois (o pai deixou de ser o de quando foi decidido).
     return tx.$queryRaw`
-      select i.ticket_id, t.number, t.title, i.suggested_path from external_categorize_items i join tickets t on t.org_id = i.org_id and t.id = i.ticket_id
+      select i.ticket_id, t.number, t.local, t.title, i.suggested_path from external_categorize_items i join tickets t on t.org_id = i.org_id and t.id = i.ticket_id
        where i.org_id = ${orgId} and i.project_id = ${projectId}::uuid and i.state = 'to_check' and i.dismissed_at is null and t.parent_id is not distinct from i.parent_before
-       order by t.number`;
+       order by t.local, t.number`;
   }
 
   async toCheck(tenant: TenantRunner, principal: Principal, projectId: string): Promise<{ items: ToCheckItem[] }> {

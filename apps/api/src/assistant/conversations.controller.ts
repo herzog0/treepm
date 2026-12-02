@@ -1,4 +1,4 @@
-import { descriptionExcerpt, mentionedKeys, scanTicketKeys, formatTicketKey } from "@treepm/domain";
+import { descriptionExcerpt, mentionedKeys, scanTicketKeys, formatTicketKey, parseTicketKey } from "@treepm/domain";
 import type { FusionRule } from "@treepm/domain";
 import {
   BadRequestException,
@@ -322,7 +322,7 @@ export class TicketConversationsController {
         draftMark: seen.mark,
         confirmed: question === null,
         startId,
-        question: question && { level: question.level, kind: question.kind, parentId: question.at.id, options: question.options.map((o) => ({ ticketId: o.id, number: nodes.get(o.id)?.number ?? 0, probability: o.probability })) },
+        question: question && { level: question.level, kind: question.kind, parentId: question.at.id, options: question.options.map((o) => ({ ticketId: o.id, number: nodes.get(o.id)?.number ?? 0, local: nodes.get(o.id)?.local ?? false, probability: o.probability })) },
       };
       const kept = await this.keepDecision(tenant, id, seen.snapshot, { ...shown, trace }, { related: picked.related, duplicateId: picked.duplicate?.id ?? null, rule, triage: found.triage ?? null, doubt: record });
       // Sem a decisão guardada a criação por `search` seria recusada (409): a resposta não confirma nada nem pergunta, e a tela pede que a pessoa confirme o lugar.
@@ -365,7 +365,7 @@ export class TicketConversationsController {
    */
   private async keepDecision(tenant: TenantRunner, id: string, snapshot: { projectId: string; tickets: readonly { id: string; number: number; local: boolean }[] }, outcome: Pick<PlacementOutcome, "uncertain" | "trace">, extras: DecisionExtras): Promise<boolean> {
     try {
-      const record = decisionOf(outcome, new Map(snapshot.tickets.map((t) => [t.id, t.number])), extras);
+      const record = decisionOf(outcome, new Map(snapshot.tickets.map((t) => [t.id, { number: t.number, local: t.local }])), extras);
       const withDoubt = await tenant.run(async (tx, principal) => {
         await this.requireWritable(tx, principal, id, { reopens: true });
         return saveDecision(tx, { orgId: principal.organization.orgId, projectId: snapshot.projectId, conversationId: id, record });
@@ -726,16 +726,17 @@ export class TicketConversationsController {
     const cited = [...new Set([aiDescription, ...children.map((child) => child.description), ...extraTexts].flatMap((text) => mentionedKeys(text)))].filter(
       (key) => key.startsWith(prefix) && !personKeys.has(key),
     );
-    const numbers = cited.map((key) => ({ key, number: Number(key.slice(prefix.length)) }));
+    const numbers = cited.map((key) => ({ key, ref: parseTicketKey(key) }));
+    const wanted = numbers.flatMap((entry) => (entry.ref === null ? [] : [entry.ref]));
     const existing = new Set(
-      numbers.length === 0
+      wanted.length === 0
         ? []
         : (
             await tx.ticket.findMany({
-              where: { projectId: project.id, number: { in: numbers.filter((entry) => entry.number <= 2_147_483_647).map((entry) => entry.number) } },
+              where: { projectId: project.id, OR: [...new Set(wanted.map((ref) => ref.local))].map((local) => ({ local, number: { in: wanted.filter((ref) => ref.local === local).map((ref) => ref.number) } })) },
               select: { number: true, local: true },
             })
-          ).map((row) => row.number),
+          ).map((row) => formatTicketKey(project.key, row)),
     );
     return {
       title: conversation.draftTitle ?? "",
@@ -743,7 +744,7 @@ export class TicketConversationsController {
       quote: buildRequestQuote(messages),
       aiDescription,
       children,
-      unknownKeys: numbers.filter((entry) => !existing.has(entry.number)).map((entry) => entry.key),
+      unknownKeys: numbers.filter((entry) => entry.ref === null || !existing.has(formatTicketKey(project.key, entry.ref))).map((entry) => entry.key),
     };
   }
 
@@ -755,13 +756,19 @@ export class TicketConversationsController {
   private async resolveLinks(tx: TenantClient, project: ProjectRow, links: readonly { de: "pai" | number; deTitle?: string | undefined; dependeDe: string }[], parts: readonly { title: string }[], parentId: string | null) {
     const warnings: z.output<typeof createdTicketSchema>["warnings"] = [];
     const prefix = `${project.key}-`;
-    const numberOf = (key: string): number | null => {
-      const number = key.startsWith(prefix) ? Number(key.slice(prefix.length)) : Number.NaN;
-      return Number.isInteger(number) && number >= 1 && number <= 2_147_483_647 ? number : null;
+    const refOf = (key: string): { number: number; local: boolean } | null => {
+      const ref = parseTicketKey(key);
+      return ref !== null && key.startsWith(prefix) ? ref : null;
     };
-    const numbers = [...new Set(links.flatMap((link) => numberOf(link.dependeDe) ?? []))];
-    const found = numbers.length === 0 ? [] : await tx.ticket.findMany({ where: { projectId: project.id, number: { in: numbers } }, select: { id: true, number: true, local: true } });
-    const byNumber = new Map(found.map((row) => [row.number, row]));
+    const wanted = links.flatMap((link) => refOf(link.dependeDe) ?? []);
+    const found =
+      wanted.length === 0
+        ? []
+        : await tx.ticket.findMany({
+            where: { projectId: project.id, OR: [false, true].map((local) => ({ local, number: { in: wanted.filter((ref) => ref.local === local).map((ref) => ref.number) } })) },
+            select: { id: true, number: true, local: true },
+          });
+    const byNumber = new Map(found.map((row) => [formatTicketKey(project.key, row), row]));
     // Só a árvore viva (sem ideias nem cancelados) pode ser alvo, como na procura.
     const live = found.length === 0 ? new Set<string>() : new Set((await loadPlacementTree(tx, project.id)).tickets.map((ticket) => ticket.id));
     // Um ticket não depende do próprio pai nem de um ancestral: a cadeia do pai escolhido para cima (uma consulta, só com ligações).
@@ -772,8 +779,8 @@ export class TicketConversationsController {
       const pair = `${link.de}>${link.dependeDe}`;
       if (seen.has(pair)) continue;
       seen.add(pair);
-      const number = numberOf(link.dependeDe);
-      const target = number === null ? undefined : byNumber.get(number);
+      const ref = refOf(link.dependeDe);
+      const target = ref === null ? undefined : byNumber.get(formatTicketKey(project.key, ref));
       if (!target) warnings.push({ code: "link_discarded", de: link.de, dependeDe: link.dependeDe, reason: "unknown_ticket" });
       else if (ancestors.has(target.id)) warnings.push({ code: "link_discarded", de: link.de, dependeDe: link.dependeDe, reason: "ancestor" });
       else if (!live.has(target.id)) warnings.push({ code: "link_discarded", de: link.de, dependeDe: link.dependeDe, reason: "inactive_ticket" });
@@ -833,7 +840,7 @@ export class TicketConversationsController {
     });
     const ids = events.map((event) => event.subjectId).filter((subjectId) => subjectId !== parentId);
     if (ids.length === 0) return [];
-    const rows = await tx.ticket.findMany({ where: { id: { in: ids }, parentId }, orderBy: { number: "asc" }, select: { id: true } });
+    const rows = await tx.ticket.findMany({ where: { id: { in: ids }, parentId }, orderBy: [{ local: "asc" }, { number: "asc" }], select: { id: true } });
     const details: TicketDetail[] = [];
     for (const row of rows) details.push(await this.tickets.detail(tx, project, row.id));
     return details;

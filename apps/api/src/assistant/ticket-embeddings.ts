@@ -50,7 +50,7 @@ const vectorLiteral = (vector: readonly number[]): string => `[${vector.join(","
 export async function loadEmbeddableTickets(tx: TenantClient, projectId: string): Promise<EmbeddableTicket[]> {
   const all = await tx.$queryRaw<{ id: string; parentId: string | null; title: string; description: string; status: string; ideaStage: string | null }[]>`
     select id, parent_id as "parentId", title, left(description, 8000) as description, status, idea_stage as "ideaStage"
-    from tickets where project_id = ${projectId}::uuid order by number`;
+    from tickets where project_id = ${projectId}::uuid order by local, number`;
   return liveTickets(all.map((t) => ({ ...t, status: t.status as TicketStatus, ideaStage: (t.ideaStage ?? null) as IdeaStage | null }))).filter((t) => !mentionsPersonRaw(t.title) && !mentionsPersonRaw(t.description)).map(({ id, title, description }) => ({ id, title, description }));
 }
 

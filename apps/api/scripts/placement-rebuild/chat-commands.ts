@@ -1,4 +1,5 @@
 import { TicketCommandError, call, listRows, resolveNumber } from "./ticket-commands.js";
+import type { TicketRef } from "./ticket-commands.js";
 import type { TicketContext } from "./ticket-commands.js";
 
 /**
@@ -6,7 +7,7 @@ import type { TicketContext } from "./ticket-commands.js";
  * quem roda o comando, com a mesma regra de visibilidade da tela): nada é aberto, criado nem marcado como lido. O autor sai como
  * `pessoa` ou `assistente`, sem nome.
  */
-export type ChatShowInput = { general: true } | { ticket: number } | { thread: string };
+export type ChatShowInput = { general: true } | { ticket: TicketRef } | { thread: string };
 
 type Message = { id: string; authorKind: "person" | "assistant"; body: string; createdAt: string; thread: Card | null };
 type Creation = { state: string; projectKey: string | null; ticket: { key: string } | null };

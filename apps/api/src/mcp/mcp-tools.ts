@@ -33,7 +33,7 @@ const keyField = z
   .string()
   .trim()
   .max(32, "Ticket key is too long.")
-  .regex(/^[A-Za-z][A-Za-z0-9]{1,9}-[0-9]{1,9}$/, "Ticket key must look like PROJ-123 (or PROJ-L3 for a local ticket).");
+  .regex(/^[A-Za-z][A-Za-z0-9]{1,9}-L?[0-9]{1,9}$/i, "Ticket key must look like PROJ-123 (or PROJ-L3 for a local ticket).");
 
 export const searchTicketsInput = z.strictObject({
   query: z.string().trim().min(1, "Query must not be empty.").max(200, "Query is too long (200 characters at most).").describe("Text to look for in ticket titles, descriptions and keys."),
