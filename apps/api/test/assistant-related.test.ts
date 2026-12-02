@@ -188,14 +188,14 @@ describe("a decisão guardada", () => {
     await placement(id);
     const [row] = await rows("select related, duplicate_ticket_id, placement_rule, row_to_json(d)::text as everything from placement_decisions d where conversation_id = $1", [id]);
     expect(row.related).toEqual([
-      { ticketId: tree.saml, number: 4, sameSubject: 0.95, sameRequest: 0.9 },
-      { ticketId: tree.login, number: 2, sameSubject: 0.8, sameRequest: 0.2 },
+      { ticketId: tree.saml, number: 4, local: false, sameSubject: 0.95, sameRequest: 0.9 },
+      { ticketId: tree.login, number: 2, local: false, sameSubject: 0.8, sameRequest: 0.2 },
     ]);
     expect(row.duplicate_ticket_id).toBe(tree.saml);
     expect(row.placement_rule).toBe("related_within");
     for (const text of ["SAML", "Login", "Entrar", "corporativo", "Login único"]) expect(row.everything, text).not.toContain(text);
     const read = await h.call("GET", `/api/ticket-conversations/${id}/placement-decision`, as("contributor"));
-    expect(read.body.decision.related[0]).toEqual({ ticketId: tree.saml, number: 4, sameSubject: 0.95, sameRequest: 0.9 });
+    expect(read.body.decision.related[0]).toEqual({ ticketId: tree.saml, number: 4, local: false, sameSubject: 0.95, sameRequest: 0.9 });
     expect(read.body.decision.duplicateTicketId).toBe(tree.saml);
     expect(read.body.decision.rule).toBe("related_within");
   });

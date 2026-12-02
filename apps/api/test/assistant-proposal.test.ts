@@ -52,8 +52,8 @@ describe("placement — proposta de agrupador na raiz", () => {
       title: "Soltos juntos",
       description: "Reúne os dois soltos.",
       tickets: [
-        { id: tree.loose, number: 7, title: "Solto" },
-        { id: second, number: 8, title: "Outro solto" },
+        { id: tree.loose, number: 7, local: false, title: "Solto" },
+        { id: second, number: 8, local: false, title: "Outro solto" },
       ],
     });
     expect(res.body.groupProposalSkipped).toBeNull();
