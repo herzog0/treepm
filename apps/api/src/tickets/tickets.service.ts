@@ -485,17 +485,23 @@ export class TicketsService {
     const { project, ticket } = await this.findVisibleTicket(tx, principal.actor, id);
     this.authorization.editTicket(principal.actor, project.id);
     this.requireActive(project);
+    // ADR 0045: a trava do projeto antes de tudo (a troca de série serializa com as outras gravações de estrutura).
+    await this.lockStructure(tx, project.id);
     if (ticket.local) throw new ConflictException({ code: "ticket_already_local", message: "O ticket já está na série local." });
     // O ticket é ligado à origem por `TicketExternalRef` (issue ou projeto da origem); `ExternalItemRef` é de comentário, relação e etiqueta.
     if ((await tx.ticketExternalRef.count({ where: { ticketId: id } })) > 0) {
       throw new ConflictException({ code: "ticket_has_origin", message: "O ticket está ligado a um item da origem pela importação." });
     }
-    const oldKey = formatTicketKey(project.key, ticket);
+    let oldKey = formatTicketKey(project.key, ticket);
     // Textos do ticket que podem citar uma chave: descrição, título, nota de trabalho do agente e os motivos de impedimento e de adiantável.
     const texts = ["description", "title", "agentWorkNote", "impedimentReason", "earlyStartReason"] as const;
     const citingWhere = { projectId: project.id, OR: texts.map((field) => ({ [field]: { contains: oldKey } })) };
     const citing = await tx.ticket.findMany({ where: citingWhere, select: { id: true } });
     await this.lockTicketSet(tx, project, { ids: [id, ...citing.map((row) => row.id)] });
+    // Relê com a linha travada: outra chamada pode ter passado o ticket para a série local entre a leitura e a trava.
+    const fresh = await tx.ticket.findUniqueOrThrow({ where: { orgId_id: { orgId: project.orgId, id } }, select: { number: true, local: true } });
+    if (fresh.local) throw new ConflictException({ code: "ticket_already_local", message: "O ticket já está na série local." });
+    oldKey = formatTicketKey(project.key, fresh);
     const reserved = await this.allocateNumbers(tx, project, 1, "local");
     const made: TicketNumber = { number: reserved.first, local: true };
     const newKey = formatTicketKey(project.key, made);
@@ -519,7 +525,7 @@ export class TicketsService {
     // Histórico: toda chave guardada como texto (valor exato `"ABC-12"` do JSON), em qualquer campo do evento.
     await tx.$executeRaw`
       update activity_events set payload = replace(payload::text, ${`"${oldKey}"`}, ${`"${newKey}"`})::jsonb
-      where org_id = ${project.orgId} and payload::text like ${`%"${oldKey}"%`}`;
+      where org_id = ${project.orgId} and kind <> 'ticket.made_local' and payload::text like ${`%"${oldKey}"%`}`;
     await this.activity.record(tx, principal, { kind: "ticket.made_local", subjectType: "ticket", subjectId: id, payload: { key: newKey, previousKey: oldKey } });
     return made;
   }
@@ -1056,7 +1062,7 @@ export class TicketsService {
     const ideaRoot = branches.get(id)?.ideaRoot ?? null;
     const idea: TicketIdea = ideaRoot === null ? null : ideaRoot.id === id ? { root: true, stage: ideaRoot.stage } : { root: false, rootId: ideaRoot.id, rootKey: formatTicketKey(project.key, ideaRoot) };
     const mentionedBy = mentions.map((relation) => relation.from).sort(compareTicketNumbers);
-    const byNumber = (a: MentionedByRow, b: MentionedByRow) => a.number - b.number;
+    const byNumber = (a: MentionedByRow, b: MentionedByRow) => compareTicketNumbers(a, b);
     const marked = (relation: { id: string }, ticket: MentionedByRow): LinkRow => ({ ...ticket, fromLinear: fromLinear.has(relation.id) });
     const withNeed = (relation: { id: string; need: string | null }, ticket: MentionedByRow): DependencyRow => ({ ...marked(relation, ticket), need: dependencyNeedSchema.parse(relation.need) });
     const dependsOn = dependencies.filter((relation) => relation.fromTicketId === id).map((relation) => withNeed(relation, relation.to)).sort(byNumber);
