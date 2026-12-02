@@ -91,11 +91,8 @@ export type SeriesChoice = "auto" | "local" | "origin" | { readonly number: numb
 export type MentionSource = { id: string; number: number; local: boolean; description: string };
 export type MentionCounts = { created: number; removed: number };
 
-/** Janela em que o mesmo `requestId` do mesmo token vale como repetição (ADR 0043) e quantos tickets recentes o projeto olha. */
+/** Janela em que o mesmo `requestId` do mesmo token vale como repetição (ADR 0043). */
 const REQUEST_REPEAT_WINDOW_MS = 10 * 60_000;
-/** Teto da busca: 10 lotes de 500 = os 5 000 tickets mais novos do projeto. */
-const REQUEST_LOOKBACK_BATCH_SIZE = 500;
-const REQUEST_LOOKBACK_BATCHES = 10;
 
 export type Progress = ReturnType<typeof ticketProgress>;
 
